@@ -1,0 +1,156 @@
+package dev.contakex;
+
+import android.app.Dialog;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.util.function.Consumer;
+import static dev.contakex.Ui.*;
+
+/** Same controls for local defaults and the authenticated pre-stream choice. */
+final class VideoPanel {
+    private static final int[] ORDER={Wire.FAST,1,0,2,StreamSpec.NATIVE,StreamSpec.CUSTOM};
+    private final Ui a;
+    private final StreamSpec.Source screen;
+    private final LinearLayout[] tiles=new LinearLayout[6];
+    private final TextView[] titles=new TextView[6], details=new TextView[6];
+    private final TextView preview,submit,summary;
+    private final EditText width,frames,rate;
+    private final LinearLayout widthRow;
+    private int mode;
+    private boolean binding;
+
+    static Dialog show(Ui owner,StreamSpec.Source screen,StreamSpec initial,
+                       Consumer<StreamSpec> accept,Runnable cancel) {
+        Dialog dialog=new Dialog(owner);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(owner);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body=owner.column();
+        scroll.addView(body,-1,-2);
+        int pad=owner.dp(20);
+        body.setPadding(pad,pad,pad,owner.dp(10));
+        new VideoPanel(owner,body,screen,initial,s->{dialog.dismiss(); accept.accept(s);},dialog::cancel);
+        dialog.setContentView(scroll);
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawable(owner.box(CARD,0,24));
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnCancelListener(d->cancel.run());
+        dialog.show();
+        int available=owner.dp(owner.getResources().getConfiguration().screenWidthDp);
+        window.setLayout(Math.min(owner.dp(540),available-owner.dp(22)),WindowManager.LayoutParams.WRAP_CONTENT);
+        return dialog;
+    }
+
+    VideoPanel(Ui owner,LinearLayout root,StreamSpec.Source source,StreamSpec initial,
+               Consumer<StreamSpec> save,Runnable cancel) {
+        a=owner; screen=source;
+        a.add(root,a.text(source==null?"โหมดการรับภาพ":"เลือกภาพจากเครื่องแชร์",22,TEXT,true),0);
+        a.add(root,a.text(source==null?"เลือกค่าเริ่มต้นสำหรับการเชื่อมต่อครั้งต่อไป":
+                "จอต้นทาง   "+source.description(),15,BLUE,true),4);
+        for (int i=0;i<ORDER.length;i+=2) {
+            LinearLayout row=a.add(root,a.row(),i==0?15:8);
+            row.setBaselineAligned(false);
+            tile(row,ORDER[i]); a.gap(row,8); tile(row,ORDER[i+1]);
+        }
+        widthRow=a.add(root,a.row(),12);
+        width=field(widthRow,"ด้านสั้น (320–2160 px)",false);
+        LinearLayout fields=a.add(root,a.row(),12); fields.setBaselineAligned(false);
+        frames=field(fields,"เฟรมต่อวินาที",false);
+        a.gap(fields,12);
+        rate=field(fields,"บิตเรต (Mbps)",true);
+        preview=a.add(root,a.text("",16,TEXT,true),13);
+        summary=a.add(root,a.text("",13,SOFT,false),3);
+        submit=a.add(root,a.button(source==null?"บันทึกค่า":"เริ่มรับภาพ",BLUE,()->{
+            StreamSpec selected=read();
+            if(selected!=null) save.accept(selected);
+        }),14);
+        a.add(root,a.link("ยกเลิก",SOFT,cancel),3);
+        bind(initial);
+    }
+    private void tile(LinearLayout parent,int id) {
+        StreamSpec s=StreamSpec.preset(id);
+        LinearLayout v=tiles[id]=a.column();
+        a.flex(parent,v); v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setMinimumHeight(a.dp(67)); v.setPadding(a.dp(12),a.dp(8),a.dp(7),a.dp(8));
+        titles[id]=a.add(v,a.text(s.label(),15,TEXT,true),0);
+        String detail=id==StreamSpec.NATIVE?"ตามสัดส่วนจอ":id==StreamSpec.CUSTOM?"ระบุด้านสั้นเอง":
+                s.edge+"p  ·  "+s.fps+" fps";
+        details[id]=a.add(v,a.text(detail,12,SOFT,false),1);
+        v.setContentDescription(s.label()+" "+detail);
+        a.action(v,()->{
+            if (id==StreamSpec.CUSTOM && mode==id) { width.requestFocus(); return; }
+            if (id==StreamSpec.CUSTOM) {
+                StreamSpec before=read();
+                if(before!=null) {
+                    int next=before.edge!=0?before.edge:screen==null?1080:Math.max(320,Math.min(2160,Math.min(screen.w,screen.h)));
+                    bind(new StreamSpec(id,next,before.fps,before.kbps)); return;
+                }
+            }
+            bind(s);
+        });
+    }
+    private EditText field(LinearLayout parent,String name,boolean decimal) {
+        LinearLayout column=a.column(); a.flex(parent,column);
+        a.add(column,a.text(name,14,SOFT,true),0);
+        EditText edit=a.add(column,new EditText(a),4);
+        edit.setTextColor(TEXT); edit.setTextSize(18); edit.setSingleLine(true);
+        edit.setSaveEnabled(false); edit.setContentDescription(name);
+        edit.setInputType(InputType.TYPE_CLASS_NUMBER | (decimal?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));
+        edit.setKeyListener(android.text.method.DigitsKeyListener.getInstance(decimal?"0123456789.,":"0123456789"));
+        edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(decimal?6:4)});
+        edit.setMinHeight(a.dp(48)); edit.setPadding(a.dp(13),a.dp(7),a.dp(9),a.dp(7));
+        edit.setBackground(a.box(BG,LINE,12));
+        edit.setSelectAllOnFocus(true);
+        edit.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int i,int n,int m) {}
+            public void onTextChanged(CharSequence s,int i,int n,int m) {}
+            public void afterTextChanged(Editable s) { if (!binding) update(); }
+        });
+        return edit;
+    }
+    private void bind(StreamSpec s) {
+        binding=true; mode=s.mode;
+        for(int i:ORDER) {
+            boolean on=i==mode;
+            tiles[i].setSelected(on);
+            a.surface(tiles[i],on?BLUE:BG,on?0:LINE,14);
+            titles[i].setTextColor(on?WHITE:TEXT);
+            details[i].setTextColor(on?0xffe2f3ff:SOFT);
+        }
+        widthRow.setVisibility(mode==StreamSpec.CUSTOM?View.VISIBLE:View.GONE);
+        width.setText(String.valueOf(s.edge));
+        frames.setText(String.valueOf(s.fps));
+        rate.setText(StreamSpec.mbps(s.kbps));
+        binding=false; update();
+    }
+    private StreamSpec read() {
+        try {
+            int edge=mode==StreamSpec.CUSTOM?Integer.parseInt(width.getText().toString()):StreamSpec.preset(mode).edge;
+            int fps=Integer.parseInt(frames.getText().toString());
+            int kbps=StreamSpec.parseRate(rate.getText().toString().replace(',','.'));
+            return new StreamSpec(mode,edge,fps,kbps);
+        } catch (IllegalArgumentException ex) { return null; }
+    }
+    private void update() {
+        StreamSpec s=read();
+        submit.setEnabled(s!=null); submit.setAlpha(s==null?.45f:1f);
+        preview.setTextColor(s==null?RED:TEXT);
+        if (s==null) {
+            preview.setText("กรุณาตรวจค่าที่กรอก");
+            summary.setText("ด้านสั้น 320–2160 px  ·  10–120 fps  ·  0.5–60 Mbps");
+            return;
+        }
+        String size=s.edge==0?"ตามจอจริง":s.edge+"p";
+        if(screen!=null) {
+            int[] fit=s.size(screen.w,screen.h);
+            size=fit[0]+" × "+fit[1];
+        }
+        preview.setText(size+"  ·  "+(screen==null?s.fps:screen.limit(s.fps))+" fps  ·  "+StreamSpec.mbps(s.kbps)+" Mbps");
+        summary.setText(screen==null?"คำนวณด้านยาวอัตโนมัติ ปรับอีกครั้งได้ก่อนรับภาพ":
+                "ค่าที่ขออาจลดลงตามจอ ตัวเข้ารหัส และเครือข่าย");
+    }
+}

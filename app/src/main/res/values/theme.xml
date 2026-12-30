@@ -1,0 +1,13 @@
+<resources>
+    <string name="touch_description">รับการแตะ ปัด ย้อนกลับ หน้าหลัก และแอปล่าสุดจากมือถือที่คุณอนุญาตเฉพาะขณะแชร์จอผ่าน ConTakeX หยุดได้จากการแจ้งเตือน บริการนี้ไม่อ่านเนื้อหาหน้าต่าง</string>
+    <style name="Theme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F5F9FF</item>
+        <item name="android:colorAccent">#1263D9</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

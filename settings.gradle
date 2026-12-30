@@ -1,0 +1,6 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+rootProject.name = 'ConTakeX'
+include ':app'
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }

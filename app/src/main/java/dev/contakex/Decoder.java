@@ -1,0 +1,78 @@
+package dev.contakex;
+
+import android.media.*;
+import android.os.*;
+import android.view.Surface;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Asynchronous output ensures that a static screen's last frame is rendered immediately. */
+final class Decoder extends MediaCodec.Callback implements AutoCloseable {
+    private final BlockingQueue<Integer> inputs=new LinkedBlockingQueue<>();
+    private final HandlerThread output=new HandlerThread("render",android.os.Process.THREAD_PRIORITY_DISPLAY);
+    private final AtomicInteger frames=new AtomicInteger();
+    private final MediaCodec codec;
+    private final AtomicInteger waiting=new AtomicInteger();
+    private long lastShown;
+    private volatile long latestPts;
+    private volatile boolean failed;
+
+    Decoder(Surface screen,int w,int h) throws IOException {
+        MediaFormat f=MediaFormat.createVideoFormat(Encoder.MIME,w,h);
+        f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,Math.min(Wire.MAX_PACKET,w*h));
+        codec=MediaCodec.createDecoderByType(Encoder.MIME);
+        output.start();
+        try {
+            if (codec.getCodecInfo().getCapabilitiesForType(Encoder.MIME)
+                .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))
+                f.setInteger(MediaFormat.KEY_LOW_LATENCY,1);
+            f.setInteger(MediaFormat.KEY_PRIORITY,0);
+            codec.setCallback(this,new Handler(output.getLooper()));
+            codec.configure(f,screen,null,0);
+            codec.start();
+        } catch (RuntimeException e) { close(); throw e; }
+    }
+
+    void read(DataInputStream in) throws IOException,InterruptedException {
+        int flags=in.readInt();
+        long pts=in.readLong();
+        int n=Wire.length(in.readInt());
+        if ((flags & ~(MediaCodec.BUFFER_FLAG_CODEC_CONFIG|MediaCodec.BUFFER_FLAG_KEY_FRAME))!=0)
+            throw new IOException();
+        Integer index=inputs.poll(4,TimeUnit.SECONDS);
+        if (failed || index==null) throw new IOException();
+        ByteBuffer b=codec.getInputBuffer(index);
+        if (n>b.remaining()) throw new IOException();
+        if (scratch.length<n) scratch=new byte[n];
+        in.readFully(scratch,0,n);
+        b.put(scratch,0,n);
+        if ((flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0) { latestPts=pts; waiting.incrementAndGet(); }
+        codec.queueInputBuffer(index,0,n,pts,flags);
+    }
+
+    private byte[] scratch=new byte[65536];
+    int rendered() { return frames.getAndSet(0); }
+    @Override public void onInputBufferAvailable(MediaCodec c,int i) { inputs.offer(i); }
+    @Override public void onOutputBufferAvailable(MediaCodec c,int i,MediaCodec.BufferInfo info) {
+        if (failed) return;
+        try {
+            // Decode every reference frame. Skip only stale presentation when catching up.
+            long now=SystemClock.elapsedRealtime();
+            int queued=waiting.updateAndGet(n->Math.max(0,n-1));
+            boolean show=queued==0 || now-lastShown>=40 || info.presentationTimeUs>=latestPts;
+            // The remote presentation timestamp is not on this phone's clock.
+            if (show) c.releaseOutputBuffer(i,System.nanoTime());
+            else c.releaseOutputBuffer(i,false);
+            if (show) { frames.incrementAndGet(); lastShown=now; }
+        } catch (IllegalStateException e) { failed=true; }
+    }
+    @Override public void onError(MediaCodec c,MediaCodec.CodecException e) { failed=true; }
+    @Override public void onOutputFormatChanged(MediaCodec c,MediaFormat f) {}
+    @Override public void close() {
+        failed=true;
+        output.quitSafely();
+        codec.release();
+    }
+}
