@@ -4,9 +4,9 @@
 
 ## ดาวน์โหลดรุ่น 0.1.0
 
-**[ดาวน์โหลด ConTakeX-0.1.0.apk สำหรับ Android 11 ขึ้นไป](https://github.com/shio-end/ConTakeX/releases/download/v0.1.0/ConTakeX-0.1.0.apk)**
+**[ดาวน์โหลด ConTakeX-0.1.0.apk สำหรับ Android 11 ขึ้นไป](https://raw.githubusercontent.com/shio-end/ConTakeX/main/downloads/ConTakeX-0.1.0.apk)**
 
-หากปุ่มข้างบนไม่เริ่มดาวน์โหลด ลองเปิด [หน้ารุ่น 0.1.0](https://github.com/shio-end/ConTakeX/releases/tag/v0.1.0) ใน Chrome แล้วแตะชื่อไฟล์ APK ในหัวข้อ **Assets** หรือ [ดาวน์โหลดชุดติดตั้ง ZIP](https://github.com/shio-end/ConTakeX/releases/download/v0.1.0/ConTakeX-0.1.0-Android.zip) แล้วแตกไฟล์ก่อนติดตั้ง
+หากปุ่มข้างบนไม่เริ่มดาวน์โหลด ลองเปิด [หน้ารุ่น 0.1.0](https://github.com/shio-end/ConTakeX/releases/tag/v0.1.0) ใน Chrome แล้วแตะลิงก์ **ดาวน์โหลด APK** ที่ต้นหน้า หรือ [ดาวน์โหลดชุดติดตั้ง ZIP](https://raw.githubusercontent.com/shio-end/ConTakeX/main/downloads/ConTakeX-0.1.0-Android.zip) แล้วแตกไฟล์ก่อนติดตั้ง
 
 ## เริ่มใช้งาน
 
