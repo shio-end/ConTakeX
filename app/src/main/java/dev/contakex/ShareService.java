@@ -17,6 +17,8 @@ public final class ShareService extends Service {
     static Lobby pending;
     static ShareService live;
     private final Handler main = new Handler(Looper.getMainLooper());
+    // Keep pointer events ordered, without blocking behind UI traversal barriers.
+    private final Handler input = Handler.createAsync(Looper.getMainLooper());
     private final AtomicBoolean active = new AtomicBoolean();
     private Lobby session;
     private final TouchService.Pointer pointer=new TouchService.Pointer();
@@ -250,7 +252,7 @@ public final class ShareService extends Service {
                 }
                 lastPong=SystemClock.elapsedRealtime();
                 chooseUntil=0;
-                new Thread(()->receive(channel,flow,initial),"commands").start();
+                new Thread(()->receive(channel,flow,initial,encoder::wakeWriter),"commands").start();
                 encoder.stream(session,dpi,choice);
             } catch (IOException transport) {
                 // A trusted peer may reconnect to this same projection.
@@ -272,10 +274,11 @@ public final class ShareService extends Service {
         },"capture").start();
     }
 
-    private void receive(Wire channel,VideoFlow flow,boolean initial) {
+    private void receive(Wire channel,VideoFlow flow,boolean initial,Runnable wakeWriter) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         int acked=0;
         Runnable pendingMove=null;
+        int pendingX=-1,pendingY=-1;
         try {
             channel.socket.setSoTimeout(12000);
             DataInputStream in = channel.in;
@@ -299,31 +302,43 @@ public final class ShareService extends Service {
                     if (sent > now || now-sent>12000) throw new IOException();
                     if (current(channel)) lastPong=now; continue;
                 }
+                if (type==Wire.SUBSCRIBE && channel.options) { flow.reports=true; continue; }
                 if (!session.control) throw new IOException();
                 if (type==Wire.PROBE) {
-                    flow.probe(in.readLong());
+                    flow.probe(in.readLong()); wakeWriter.run();
                     continue;
                 }
+                boolean timed=type==Wire.TIMED_DOWN && flow.reports;
+                long stamp=timed?in.readLong():-1;
                 int id=in.readInt();
                 Geometry g=screen;
-                if (type>=Wire.DOWN && type<=Wire.UP) {
+                if (timed || (type>=Wire.DOWN && type<=Wire.UP)) {
+                    int touch=timed?Wire.DOWN:type;
                     float x=in.readFloat(), y=in.readFloat();
                     if (!Wire.valid(x) || !Wire.valid(y)) throw new IOException();
                     long received=SystemClock.elapsedRealtime();
                     if (g.id!=id || !g.full) continue;
-                    if (type==Wire.MOVE && received-lastMove<5) continue;
-                    if (type==Wire.DOWN && received-lastAction<20) continue;
-                    if (type==Wire.DOWN) lastAction=received;
-                    if (type==Wire.MOVE) lastMove=received;
+                    if (touch==Wire.MOVE && received-lastMove<5) continue;
+                    if (touch==Wire.DOWN && received-lastAction<20) continue;
+                    if (touch==Wire.DOWN) lastAction=received;
+                    if (touch==Wire.MOVE) lastMove=received;
                     int px=Math.round(x*(g.w-1)), py=Math.round(y*(g.h-1));
                     Runnable action=()->{
                         if (!current(channel)) return;
-                        if (SystemClock.elapsedRealtime()-received>250) { pointer.release(); return; }
-                        pointer.input(this,id,type,px,py);
+                        boolean stale=SystemClock.elapsedRealtime()-received>250;
+                        if (stale) pointer.release();
+                        boolean accepted=!stale && pointer.input(this,id,touch,px,py);
+                        if(timed) {
+                            flow.applied(stamp,SystemClock.elapsedRealtime()-received,accepted);
+                            wakeWriter.run();
+                        }
                     };
-                    if (type==Wire.MOVE && pendingMove!=null) main.removeCallbacks(pendingMove);
-                    pendingMove=type==Wire.MOVE?action:null;
-                    main.post(action);
+                    // UP already carries its final coordinates. Preserve any different last move.
+                    if (pendingMove!=null && (touch==Wire.MOVE ||
+                            (touch==Wire.UP && px==pendingX && py==pendingY))) input.removeCallbacks(pendingMove);
+                    pendingMove=touch==Wire.MOVE?action:null;
+                    pendingX=px; pendingY=py;
+                    input.post(action);
                     continue;
                 }
                 if (type<Wire.GESTURE || type>Wire.RECENTS) throw new IOException();
@@ -343,7 +358,7 @@ public final class ShareService extends Service {
                 lastAction=now;
                 boolean tap=point[0]==point[2] && point[1]==point[3];
                 int ms=tap && duration<350 ? 12 : (tap?duration:Math.min(duration,120));
-                main.post(() -> { if (current(channel)) TouchService.apply(this,id,type,point[0],point[1],point[2],point[3],ms); });
+                input.post(() -> { if (current(channel)) TouchService.apply(this,id,type,point[0],point[1],point[2],point[3],ms); });
             }
         } catch (IOException ignored) {}
         finally { Wire.close(channel); }
@@ -360,6 +375,7 @@ public final class ShareService extends Service {
         if (remembered) session.devices.disconnected(session.slot);
         live=null;
         main.removeCallbacksAndMessages(null);
+        input.removeCallbacksAndMessages(null);
         session.close();
         if (manager!=null) manager.unregisterDisplayListener(listener);
         try { unregisterReceiver(screenOff); } catch (IllegalArgumentException ignored) {}

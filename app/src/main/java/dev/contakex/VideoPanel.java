@@ -19,9 +19,17 @@ final class VideoPanel {
     private final LinearLayout widthRow;
     private int mode;
     private boolean binding;
+    private final boolean local;
 
     static Dialog show(Ui owner,StreamSpec.Source screen,StreamSpec initial,
                        Consumer<StreamSpec> accept,Runnable cancel) {
+        return present(owner,screen,initial,accept,cancel,false);
+    }
+    static Dialog editTest(Ui owner,StreamSpec.Source screen,StreamSpec initial,Consumer<StreamSpec> save) {
+        return present(owner,screen,initial,save,()->{},true);
+    }
+    private static Dialog present(Ui owner,StreamSpec.Source screen,StreamSpec initial,
+                        Consumer<StreamSpec> accept,Runnable cancel,boolean local) {
         Dialog dialog=new Dialog(owner);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         ScrollView scroll=new ScrollView(owner);
@@ -30,7 +38,7 @@ final class VideoPanel {
         scroll.addView(body,-1,-2);
         int pad=owner.dp(20);
         body.setPadding(pad,pad,pad,owner.dp(10));
-        new VideoPanel(owner,body,screen,initial,s->{dialog.dismiss(); accept.accept(s);},dialog::cancel);
+        new VideoPanel(owner,body,screen,initial,s->{dialog.dismiss(); accept.accept(s);},dialog::cancel,local);
         dialog.setContentView(scroll);
         Window window=dialog.getWindow();
         window.setBackgroundDrawable(owner.box(CARD,0,24));
@@ -46,9 +54,9 @@ final class VideoPanel {
     }
 
     VideoPanel(Ui owner,LinearLayout root,StreamSpec.Source source,StreamSpec initial,
-               Consumer<StreamSpec> save,Runnable cancel) {
-        a=owner; screen=source;
-        a.add(root,a.text(source==null?"โหมดการรับภาพ":"เลือกภาพจากเครื่องแชร์",22,TEXT,true),0);
+               Consumer<StreamSpec> save,Runnable cancel,boolean local) {
+        a=owner; screen=source; this.local=local;
+        a.add(root,a.text(local?"ตั้งค่าทดสอบ":source==null?"โหมดการรับภาพ":"เลือกภาพจากเครื่องแชร์",22,TEXT,true),0);
         a.add(root,a.text(source==null?"เลือกค่าเริ่มต้นสำหรับการเชื่อมต่อครั้งต่อไป":
                 "จอต้นทาง   "+source.description(),15,BLUE,true),4);
         for (int i=0;i<ORDER.length;i+=2) {
@@ -64,7 +72,7 @@ final class VideoPanel {
         rate=field(fields,"บิตเรต (Mbps)",true);
         preview=a.add(root,a.text("",16,TEXT,true),13);
         summary=a.add(root,a.text("",13,SOFT,false),3);
-        submit=a.add(root,a.button(source==null?"บันทึกค่า":"เริ่มรับภาพ",BLUE,()->{
+        submit=a.add(root,a.button(local?"ใช้ค่าทดสอบ":source==null?"บันทึกค่า":"เริ่มรับภาพ",BLUE,()->{
             StreamSpec selected=read();
             if(selected!=null) save.accept(selected);
         }),14);
@@ -150,7 +158,7 @@ final class VideoPanel {
             size=fit[0]+" × "+fit[1];
         }
         preview.setText(size+"  ·  "+(screen==null?s.fps:screen.limit(s.fps))+" fps  ·  "+StreamSpec.mbps(s.kbps)+" Mbps");
-        summary.setText(screen==null?"คำนวณด้านยาวอัตโนมัติ ปรับอีกครั้งได้ก่อนรับภาพ":
+        summary.setText(local?"ทดสอบในเครื่องเท่านั้น ค่านี้ไม่เปลี่ยนโหมดการรับภาพ":screen==null?"คำนวณด้านยาวอัตโนมัติ ปรับอีกครั้งได้ก่อนรับภาพ":
                 "ค่าที่ขออาจลดลงตามจอ ตัวเข้ารหัส และเครือข่าย");
     }
 }

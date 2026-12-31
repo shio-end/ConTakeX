@@ -16,6 +16,10 @@
         </activity>
         <activity android:name=".ViewerActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|uiMode"/>
+        <activity android:name=".CaptureTestActivity" android:exported="false"
+            android:screenOrientation="locked"/>
+        <service android:name=".CaptureTestService" android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
         <receiver android:name=".PinCleanup" android:exported="false"/>
         <service android:name=".ShareService" android:exported="false"
             android:foregroundServiceType="mediaProjection"/>

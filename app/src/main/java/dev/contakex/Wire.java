@@ -14,6 +14,7 @@ final class Wire implements Closeable {
     // that behavior, and bit 1 enables streamed single-finger input.
     static final int CONTROL=1, LIVE_TOUCH=2, TIMING=4;
     static final int PROBE=15, FAST=3;
+    static final int METRICS=8, SUBSCRIBE=18, STATS=19, TIMED_DOWN=20, TOUCH_ACK=21;
     static final int DOWN=11, MOVE=12, UP=13;
     static final int OFFER=0x43545803, TRUST=14, RESUME=0x43545804;
     static final int SCREEN=16, CHOOSE=17, OPTIONS=0x100;
@@ -134,6 +135,11 @@ final class Wire implements Closeable {
         return n;
     }
 
+    static void timedDown(DataOutputStream out,long stamp,int id,float x,float y) throws IOException {
+        if(stamp<0 || id<1 || !valid(x) || !valid(y)) throw new IOException();
+        out.writeByte(TIMED_DOWN); out.writeLong(stamp); out.writeInt(id);
+        out.writeFloat(x); out.writeFloat(y);
+    }
     static void touch(DataOutputStream out,int type,int id,float x,float y) throws IOException {
         if (type<DOWN || type>UP || !valid(x) || !valid(y) || id<1) throw new IOException();
         out.writeByte(type); out.writeInt(id); out.writeFloat(x); out.writeFloat(y);

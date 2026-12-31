@@ -22,14 +22,14 @@ public final class StreamTest {
     static void updates() throws Exception {
         String hash="0123456789abcdef";
         hash+=hash; hash+=hash;
-        String text="versionCode=5\nversionName=0.5.0\nsha256="+hash+"\n";
+        String text="versionCode=6\nversionName=0.6.0\nsha256="+hash+"\n";
         UpdateFeed feed=manifest(text);
-        check(feed.newer(4) && !feed.newer(5) && !feed.newer(6));
-        check(feed.apk().equals(UpdateFeed.BASE+"ConTakeX-0.5.0.apk"));
+        check(feed.newer(5) && !feed.newer(6) && !feed.newer(7));
+        check(feed.apk().equals(UpdateFeed.BASE+"ConTakeX-0.6.0.apk"));
         check(UpdateFeed.due(UpdateFeed.DAY+5,5) && !UpdateFeed.due(UpdateFeed.DAY,5));
-        reject(()->manifest(text.replace("0.5.0","../file")));
-        reject(()->manifest(text.replace("0.5.0","https://example.com")));
-        reject(()->manifest(text.replace("=5","=-1")));
+        reject(()->manifest(text.replace("0.6.0","../file")));
+        reject(()->manifest(text.replace("0.6.0","https://example.com")));
+        reject(()->manifest(text.replace("=6","=-1")));
         reject(()->manifest(text.replace("sha256","hash")));
         reject(()->manifest("<html>Not Found</html>"));
         reject(()->UpdateFeed.read(new ByteArrayInputStream(new byte[2049])));

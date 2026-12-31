@@ -16,16 +16,22 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
     private final MediaCodec codec;
     private final AtomicInteger waiting=new AtomicInteger();
     private long lastShown;
+    private final int target;
+    final boolean hardware;
     private volatile long latestPts;
     private volatile boolean failed;
 
-    Decoder(Surface screen,int w,int h) throws IOException {
-        MediaFormat f=MediaFormat.createVideoFormat(Encoder.MIME,w,h);
+    Decoder(Surface screen,int w,int h,int fps) throws IOException {
+        target=fps;
+        try { screen.setFrameRate(fps,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
+        catch(IllegalStateException|IllegalArgumentException ignored) {}
+        MediaFormat f=MediaFormat.createVideoFormat(ScreenEncoder.MIME,w,h);
         f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,Math.min(Wire.MAX_PACKET,w*h));
-        codec=MediaCodec.createDecoderByType(Encoder.MIME);
+        codec=MediaCodec.createDecoderByType(ScreenEncoder.MIME);
+        hardware=codec.getCodecInfo().isHardwareAccelerated();
         output.start();
         try {
-            if (codec.getCodecInfo().getCapabilitiesForType(Encoder.MIME)
+            if (codec.getCodecInfo().getCapabilitiesForType(ScreenEncoder.MIME)
                 .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency))
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY,1);
             f.setInteger(MediaFormat.KEY_PRIORITY,0);
@@ -35,7 +41,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
         } catch (RuntimeException e) { close(); throw e; }
     }
 
-    void read(DataInputStream in) throws IOException,InterruptedException {
+    boolean read(DataInputStream in) throws IOException,InterruptedException {
         int flags=in.readInt();
         long pts=in.readLong();
         int n=Wire.length(in.readInt());
@@ -50,6 +56,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
         b.put(scratch,0,n);
         if ((flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0) { latestPts=pts; waiting.incrementAndGet(); }
         codec.queueInputBuffer(index,0,n,pts,flags);
+        return (flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0;
     }
 
     private byte[] scratch=new byte[65536];
@@ -61,7 +68,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
             // Decode every reference frame. Skip only stale presentation when catching up.
             long now=SystemClock.elapsedRealtime();
             int queued=waiting.updateAndGet(n->Math.max(0,n-1));
-            boolean show=queued==0 || now-lastShown>=40 || info.presentationTimeUs>=latestPts;
+            boolean show=CastStats.show(queued,now-lastShown,info.presentationTimeUs>=latestPts,target);
             // The remote presentation timestamp is not on this phone's clock.
             if (show) c.releaseOutputBuffer(i,System.nanoTime());
             else c.releaseOutputBuffer(i,false);

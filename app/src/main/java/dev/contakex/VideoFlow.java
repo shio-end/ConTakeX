@@ -9,6 +9,22 @@ final class VideoFlow {
     private boolean recovering;
     private long lastRequest=-2000;
     private boolean requested;
+    volatile boolean reports;
+    private long tapStamp=-1, tapWork;
+    private boolean accepted;
+    synchronized void applied(long stamp,long work,boolean ok) {
+        tapStamp=stamp; tapWork=work; accepted=ok;
+    }
+    synchronized long[] takeTap() {
+        if(tapStamp<0) return null;
+        long[] values={tapStamp,tapWork,accepted?1:0};
+        tapStamp=-1; return values;
+    }
+    synchronized void overflow(long now) {
+        recovering=true; requested=false;
+        recent=Math.max(recent,base()+115);
+        increased=now;
+    }
     synchronized void probe(long stamp) { echo=stamp; }
     synchronized long takeProbe() { long v=echo; echo=-1; return v; }
     synchronized int mark(long now) {

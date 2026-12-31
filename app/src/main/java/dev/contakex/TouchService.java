@@ -29,17 +29,18 @@ public final class TouchService extends AccessibilityService {
         private int lastX,lastY;
         private TouchService target;
 
-        void input(ShareService host,int generation,int type,int x,int y) {
+        boolean input(ShareService host,int generation,int type,int x,int y) {
             TouchService service=instance;
-            if (service==null || !host.canTouch(generation,type==Wire.MOVE)) { release(); return; }
+            if (service==null || !host.canTouch(generation,type==Wire.MOVE)) { release(); return false; }
             if (type==Wire.DOWN) {
                 release();
                 target=service;
-            } else if (target!=service || previous==null) return;
+            } else if (target!=service || previous==null) return false;
             main.removeCallbacks(timeout);
             if (type!=Wire.UP) main.postDelayed(timeout,400);
-            if (type==Wire.MOVE && x==lastX && y==lastY) return;
+            if (type==Wire.MOVE && x==lastX && y==lastY) return false;
             dispatch(x,y,type!=Wire.UP);
+            return previous!=null;
         }
 
         void release() {

@@ -222,6 +222,10 @@ public final class MainActivity extends Ui {
         for (int i=0;i<Math.min(wide?3:2,peers.size());i++) quickDevice(l,peers.get(i));
         refreshSaved(Tunnel.current(this));
         settings(l);
+        TextView test=button("ทดสอบการแคส  ·  10 วินาที",0,
+                ()->startActivity(new Intent(this,CaptureTestActivity.class)));
+        test.setTextColor(BLUE);
+        add(l,test,14);
         LinearLayout updateLine=add(l,row(),5);
         updateLine.setPadding(dp(6),0,dp(6),0);
         updates.attach(updateLine);
@@ -468,6 +472,7 @@ public final class MainActivity extends Ui {
     }
 
     private void startPair() {
+        if(CaptureTestService.busy()) { toast("หยุดทดสอบการแคสก่อน"); return; }
         Tunnel t=tunnel(); if (t==null) return;
         if (requestedStandby==null && control && !TouchService.enabled()) { host(); return; }
         if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
