@@ -17,6 +17,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
     private final AtomicInteger waiting=new AtomicInteger();
     private long lastShown;
     private final int target;
+    private final FramePacer pacer;
     private final LiveAudio.Sync sync;
     final boolean hardware;
     private volatile long latestPts;
@@ -24,7 +25,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
 
     Decoder(Surface screen,int w,int h,int fps,LiveAudio.Sync sync) throws IOException {
         this.sync=sync;
-        target=fps;
+        target=fps; pacer=new FramePacer(fps);
         try { screen.setFrameRate(fps,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
         catch(IllegalStateException|IllegalArgumentException ignored) {}
         MediaFormat f=MediaFormat.createVideoFormat(ScreenEncoder.MIME,w,h);
@@ -73,7 +74,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
             boolean show=CastStats.show(queued,now-lastShown,info.presentationTimeUs>=latestPts,target);
             // The remote presentation timestamp is not on this phone's clock.
             if (show) {
-                long submitted=System.nanoTime();
+                long submitted=pacer.schedule(info.presentationTimeUs,System.nanoTime(),queued);
                 c.releaseOutputBuffer(i,submitted);
                 sync.displayed(info.presentationTimeUs,submitted/1000L);
             }

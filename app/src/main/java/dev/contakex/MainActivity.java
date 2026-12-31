@@ -437,7 +437,7 @@ public final class MainActivity extends Ui {
         LinearLayout content=column(); flex(line,content);
         String label=allow?"ดูและควบคุม":"ดูอย่างเดียว";
         add(content,text(label,17,TEXT,true),0);
-        add(content,text(allow?"แตะ ปัด และกดปุ่มนำทางได้":"เห็นหน้าจอโดยแตะสั่งงานไม่ได้",14,SOFT,false),3);
+        add(content,text(allow?"แตะได้ 4 จุด ปรับเสียงสื่อ และกดปุ่มนำทาง":"เห็นหน้าจอโดยแตะสั่งงานไม่ได้",14,SOFT,false),3);
         RadioButton radio=new RadioButton(this);
         radio.setChecked(selected); radio.setFocusable(false); radio.setClickable(false);
         line.addView(radio);
@@ -485,7 +485,7 @@ public final class MainActivity extends Ui {
 
     private void access() {
         new AlertDialog.Builder(this).setTitle("อนุญาตให้รับการแตะ")
-            .setMessage("ConTakeX ใช้บริการการช่วยเหลือพิเศษเพื่อส่งการแตะ ปัด และคำสั่งนำทางไปยังหน้าจอเครื่องนี้ขณะแชร์กับเครื่องที่คุณอนุญาต บริการนี้ไม่อ่านโครงสร้างหน้าต่าง\n\nหากยอมรับ ให้เปิด ConTakeX • รับการแตะ แล้วกลับมาเลือกดูและควบคุมอีกครั้ง ปิดบริการได้เมื่อใช้งานเสร็จ")
+            .setMessage("ConTakeX ใช้บริการการช่วยเหลือพิเศษเพื่อส่งการแตะพร้อมกันสูงสุด 4 จุด ปัด และคำสั่งนำทางไปยังหน้าจอเครื่องนี้ขณะแชร์กับเครื่องที่คุณอนุญาต บริการนี้ไม่อ่านโครงสร้างหน้าต่าง\n\nหากยอมรับ ให้เปิด ConTakeX • รับการแตะ แล้วกลับมาเลือกดูและควบคุมอีกครั้ง ปิดบริการได้เมื่อใช้งานเสร็จ")
             .setNegativeButton("ยกเลิก",null).setPositiveButton("เปิดการตั้งค่า",(d,w)->{
                 try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                 catch(ActivityNotFoundException e) { toast("เปิดการช่วยเหลือพิเศษในการตั้งค่า"); }

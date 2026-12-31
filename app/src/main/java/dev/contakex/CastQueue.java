@@ -59,5 +59,6 @@ final class CastQueue {
         return pending.pollFirst();
     }
     synchronized void close() { closed=true; pending.clear(); pool.clear(); notifyAll(); }
+    synchronized int depth() { return pending.size(); }
     synchronized boolean active() { return !closed; }
 }

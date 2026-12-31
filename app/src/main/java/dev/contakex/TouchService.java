@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.content.Intent;
 
 /** Does not subscribe to window events or retrieve nodes. */
-public final class TouchService extends AccessibilityService {
+public final class TouchService extends AccessibilityService implements PadGesture.Sink {
     private static volatile TouchService instance;
     static boolean enabled() { return instance != null; }
     @Override protected void onServiceConnected() { instance = this; }
@@ -18,6 +18,9 @@ public final class TouchService extends AccessibilityService {
         if (instance == this) instance = null;
         super.onDestroy();
     }
+    @Override public boolean dispatch(GestureDescription gesture) {
+        return instance==this && dispatchGesture(gesture,null,null);
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
     @Override public void onInterrupt() {}
 
@@ -28,6 +31,12 @@ public final class TouchService extends AccessibilityService {
         private GestureDescription.StrokeDescription previous;
         private int lastX,lastY;
         private TouchService target;
+        private final PadGesture pad=new PadGesture();
+        boolean multi(ShareService host,PadFrame frame,int width,int height) {
+            TouchService service=instance;
+            if(service==null || !host.canTouch(frame.generation,frame.moving())) { release(); return false; }
+            return pad.apply(frame,width,height,service);
+        }
 
         boolean input(ShareService host,int generation,int type,int x,int y) {
             TouchService service=instance;
@@ -44,6 +53,7 @@ public final class TouchService extends AccessibilityService {
         }
 
         void release() {
+            pad.release();
             main.removeCallbacks(timeout);
             if (previous!=null && target!=null && target==instance) dispatch(lastX,lastY,false);
             previous=null;

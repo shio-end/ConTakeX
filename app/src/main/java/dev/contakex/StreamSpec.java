@@ -7,6 +7,9 @@ final class StreamSpec {
     static final int NATIVE=4, CUSTOM=5;
     static final int MAX_SHORT=2160, MAX_LONG=4096, MAX_KBPS=60000, MAX_FPS=120;
     final int mode, edge, fps, kbps;
+    // Viewer preference only. Enable extended commands after FORMAT capability negotiation.
+    final boolean gaming;
+    StreamSpec gaming(boolean on) { return new StreamSpec(mode,edge,fps,kbps,on); }
 
     static final class Source {
         final int w,h,hz;
@@ -19,6 +22,10 @@ final class StreamSpec {
         String description() { return w+" × "+h+" px  ·  "+hz+" Hz"; }
     }
     StreamSpec(int mode,int edge,int fps,int kbps) {
+        this(mode,edge,fps,kbps,false);
+    }
+    private StreamSpec(int mode,int edge,int fps,int kbps,boolean gaming) {
+        this.gaming=gaming;
         if (mode<0 || mode>CUSTOM || fps<10 || fps>MAX_FPS || kbps<500 || kbps>MAX_KBPS)
             throw new IllegalArgumentException("video limits");
         if (mode<CUSTOM && edge!=(mode==NATIVE?0:Wire.SHORT_EDGE[mode]))

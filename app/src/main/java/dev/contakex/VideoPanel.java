@@ -18,7 +18,7 @@ final class VideoPanel {
     private final EditText width,frames,rate;
     private final LinearLayout widthRow;
     private int mode;
-    private boolean binding;
+    private boolean binding,gaming;
     private final boolean local;
 
     static Dialog show(Ui owner,StreamSpec.Source screen,StreamSpec initial,
@@ -59,6 +59,21 @@ final class VideoPanel {
         a.add(root,a.text(local?"ตั้งค่าทดสอบ":source==null?"โหมดการรับภาพ":"เลือกภาพจากเครื่องแชร์",22,TEXT,true),0);
         a.add(root,a.text(source==null?"เลือกค่าเริ่มต้นสำหรับการเชื่อมต่อครั้งต่อไป":
                 "จอต้นทาง   "+source.description(),15,BLUE,true),4);
+        if(!local) {
+            gaming=initial.gaming;
+            LinearLayout game=a.add(root,a.column(),12);
+            game.setBackground(a.box(ICE,0,15)); game.setPadding(a.dp(14),a.dp(4),a.dp(14),a.dp(11));
+            Switch toggle=new Switch(a);
+            toggle.setText("โหมดเกม"); toggle.setTextColor(ACCENT); toggle.setTextSize(17);
+            toggle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            toggle.setSaveEnabled(false); toggle.setChecked(gaming); toggle.setMinHeight(a.dp(44));
+            a.add(game,toggle,0);
+            a.add(game,a.text("720p  ·  60 fps  ·  ลดการใช้เน็ตของเสียง",13,SOFT,false),0);
+            toggle.setOnCheckedChangeListener((v,on)->{
+                gaming=on;
+                if(on) bind(StreamSpec.preset(Wire.FAST)); else update();
+            });
+        }
         for (int i=0;i<ORDER.length;i+=2) {
             LinearLayout row=a.add(root,a.row(),i==0?15:8);
             row.setBaselineAligned(false);
@@ -140,7 +155,7 @@ final class VideoPanel {
             int edge=mode==StreamSpec.CUSTOM?Integer.parseInt(width.getText().toString()):StreamSpec.preset(mode).edge;
             int fps=Integer.parseInt(frames.getText().toString());
             int kbps=StreamSpec.parseRate(rate.getText().toString().replace(',','.'));
-            return new StreamSpec(mode,edge,fps,kbps);
+            return new StreamSpec(mode,edge,fps,kbps).gaming(gaming);
         } catch (IllegalArgumentException ex) { return null; }
     }
     private void update() {

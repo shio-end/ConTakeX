@@ -17,6 +17,9 @@ final class Wire implements Closeable {
     static final int METRICS=8, SUBSCRIBE=18, STATS=19, TIMED_DOWN=20, TOUCH_ACK=21;
     // PLAYBACK is a FORMAT capability. Send no new packet until the viewer opts in.
     static final int PLAYBACK=16, LISTEN=22, SOUND=23, SOUND_END=24, LEAVE_SOUND=25;
+    static final int MULTI=32, COMPACT=64, VOLUME=128;
+    static final int PAD=26, LISTEN_SMALL=27, QUIETER=28, LOUDER=29;
+    static boolean volume(int type) { return type==QUIETER || type==LOUDER; }
     static final int DOWN=11, MOVE=12, UP=13;
     static final int OFFER=0x43545803, TRUST=14, RESUME=0x43545804;
     static final int SCREEN=16, CHOOSE=17, OPTIONS=0x100;

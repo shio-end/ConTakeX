@@ -4,6 +4,15 @@ package dev.contakex;
 final class VideoFlow {
     private final long[] sentAt=new long[128];
     private int sent, acknowledged;
+    private final long[] bytesAt=new long[128];
+    private long totalBytes,atSample,sampledAt=-1,measuredAt=-1000;
+    private int delivery,pressure;
+    private boolean blocked;
+    private long lastBackoff=-1000, lastAck=-1;
+    synchronized void wrote(long duration,int depth) {
+        // React to a stalled write before the next round trip can confirm congestion.
+        if(duration>=45 || depth>=3) blocked=true;
+    }
     private long best=Long.MAX_VALUE, recent, checked=-1, increased=-1;
     private long echo=-1;
     private boolean recovering;
@@ -27,18 +36,30 @@ final class VideoFlow {
     }
     synchronized void probe(long stamp) { echo=stamp; }
     synchronized long takeProbe() { long v=echo; echo=-1; return v; }
-    synchronized int mark(long now) {
+    synchronized int mark(long now) { return mark(now,0); }
+    synchronized int mark(long now,int bytes) {
         sentAt[++sent & 127]=now;
+        totalBytes+=bytes; bytesAt[sent&127]=totalBytes;
         return sent;
     }
     synchronized int sent() { return sent; }
     synchronized void ack(int sequence,long now) {
         if (sequence<=acknowledged || sequence>sent) return;
-        acknowledged=sequence;
+        acknowledged=sequence; lastAck=now;
         if (sent-sequence>=128) return;
         long delay=Math.max(0,now-sentAt[sequence & 127]);
         best=Math.min(best,delay);
         recent=Math.max(recent,delay);
+        if(delay-best>=28) pressure=Math.min(12,pressure+1);
+        else pressure=delay-best<=10?0:Math.max(0,pressure-1);
+        long delivered=bytesAt[sequence&127];
+        if(sampledAt<0 || now-sampledAt>=180) {
+            if(sampledAt>=0 && now-sampledAt<=500 && delivered>atSample) {
+                delivery=(int)Math.min(100000000,(delivered-atSample)*8000/(now-sampledAt));
+                measuredAt=now;
+            }
+            sampledAt=now; atSample=delivered;
+        }
     }
     private long base() { return best==Long.MAX_VALUE ? 120 : best; }
     private long age(long now) {
@@ -51,7 +72,9 @@ final class VideoFlow {
     synchronized boolean transmit(long now,boolean config,boolean key) {
         if (config) { recovering=false; requested=false; return true; }
         long excess=age(now)-base();
-        if (!recovering && sent-acknowledged>=2 && excess>105 && now-lastRequest>=1000) {
+        // Under a sudden capacity collapse, avoid adding another burst to a stalled link.
+        boolean starved=sent-acknowledged>=5 && lastAck>=0 && now-lastAck>=48 && excess>50;
+        if (!recovering && sent-acknowledged>=2 && (excess>105 || starved) && now-lastRequest>=1000) {
             recovering=true; requested=false;
         }
         if (!recovering) return true;
@@ -66,19 +89,31 @@ final class VideoFlow {
         return true;
     }
     synchronized int bitrate(long now,int current,int ceiling) {
-        if (checked>=0 && now-checked<120) return current;
+        if (checked>=0 && now-checked<(blocked?40:80)) return current;
         checked=now;
         long extra=Math.max(age(now),recent)-base();
         recent=0;
-        if (extra>55) {
+        boolean stalled=blocked;
+        blocked=false;
+        // Require sustained rising delay or a backed-up socket for an early cut.
+        boolean early=stalled || (pressure>=3 && extra>=28);
+        if(extra>55 || early) {
             increased=now;
-            int percent=extra>150?58:extra>95?72:84;
-            return Math.max(Math.min(600000,ceiling),(int)((long)current*percent/100));
+            if(now-lastBackoff<110 && extra<115) return current;
+            lastBackoff=now;
+            int percent=extra>150?58:extra>95?72:extra>55||stalled?84:90;
+            int cut=(int)((long)current*percent/100);
+            // ACKs are cumulative. Estimate video throughput after audio and transport overhead.
+            if(delivery>0 && now-measuredAt<400 && (early || extra>95)) {
+                int budget=(int)(delivery*0.88);
+                cut=Math.min(cut,Math.max(current/2,budget));
+            }
+            return Math.min(ceiling,Math.max(Math.min(600000,ceiling),cut));
         }
         if (increased<0) increased=now;
-        if (acknowledged>0 && !recovering && extra<24 && now-increased>=900) {
+        if (acknowledged>0 && !recovering && extra<23 && pressure==0 && now-increased>=750) {
             increased=now;
-            return Math.min(ceiling,current+Math.max(100000,ceiling/18));
+            return Math.min(ceiling,current+Math.max(60000,Math.min(ceiling/18,current/9)));
         }
         return current;
     }

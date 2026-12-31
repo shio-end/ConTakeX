@@ -53,7 +53,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         SoundPlayer current=player;
         if(current==null) return soundNote;
         if(muted) return "ปิดเสียงที่เครื่องดู";
-        return current.signal()?"เสียงเครื่อง • สเตอริโอ 48 kHz":"ไม่มีเสียงสื่อ หรือแอปต้นทางป้องกันเสียง";
+        return current.signal()?(compact?"เสียงเกม • สเตอริโอ 48 kHz · 0.39 Mbps":"เสียงเครื่อง • สเตอริโอ 48 kHz"):"ไม่มีเสียงสื่อ หรือแอปต้นทางป้องกันเสียง";
     }
     private void stopSound() {
         SoundPlayer current=player;
@@ -86,7 +86,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 "\nเครื่องแชร์รับและส่งคำสั่ง   "+elapsed(touchHandling)+
                 (touchRoundTrip>=0 && !acceptedTouch?"\nAndroid ปฏิเสธคำสั่งล่าสุด":"")+
                 "\nเวลานี้ยังไม่รวมภาพตอบกลับ";
-        readings.setText(streamLabel+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
+        readings.setText(streamLabel+"\n"+(multi?"ควบคุมได้ 4 จุดสัมผัส":control?"ควบคุมได้ 1 จุด":"ดูอย่างเดียว")+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
                 "   •   ส่งขึ้นจอ  "+shown+" fps"+tap+"\n\n"+
                 CastStats.diagnosis(s,received,shown,roundTrip,touchHandling,target));
     }
@@ -110,12 +110,20 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         picker=VideoPanel.show(this,source,devices.video(),spec->{
             if (closed) return;
             devices.saveVideo(spec);
+            gaming=spec.gaming;
             selected=true;
             message.setText("กำลังเริ่มรับภาพ…");
             send(spec::write);
         },()->end(null));
     }
     private TextView message, info, mode;
+    private FloatingControls floating;
+    private boolean canVolume;
+    private LinearLayout top;
+    private volatile boolean gaming,compact;
+    private boolean multi,immersive;
+    private final PadInput pad=new PadInput();
+    private final View[] dots=new View[PadFrame.LIMIT];
     private FrameLayout container;
     private LinearLayout actions,stage;
     private SurfaceView video;
@@ -139,8 +147,11 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         tunnel=Tunnel.current(this);
         if (tunnel==null) { end("เปิด Tailscale ก่อนเชื่อมต่อ"); return; }
         slot=Devices.slot(false,tunnel.ip.getHostAddress(),getIntent().getStringExtra("ip"));
+        buildViewer();
+    }
+    void buildViewer() {
         LinearLayout root=column(); root.setBackgroundColor(WHITE);
-        LinearLayout top=add(root,row(),0);
+        top=add(root,row(),0);
         top.setPadding(dp(12),dp(4),dp(8),dp(4));
         mode=text("เชื่อมต่อ…",13,BLUE,true); top.addView(mode);
         info=text("",12,TEXT,false); info.setGravity(Gravity.CENTER);
@@ -164,6 +175,16 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         contact.setVisibility(View.INVISIBLE);
         contact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         container.addView(contact,dp(34),dp(34));
+        dots[0]=contact;
+        container.setMotionEventSplittingEnabled(true);
+        for(int i=1;i<dots.length;i++) {
+            View dot=dots[i]=new View(this);
+            dot.setBackground(box(0x553bb4ff,0xff51b8ff,17));
+            dot.setVisibility(View.INVISIBLE);
+            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            container.addView(dot,dp(34),dp(34));
+        }
+        floating=new FloatingControls(this,container,this::openMenu,this::command);
         message=text("กำลังเชื่อมต่อผ่าน Tailscale…",17,TEXT,true);
         message.setGravity(Gravity.CENTER); message.setPadding(dp(20),0,dp(20),0);
         message.setBackgroundColor(BG);
@@ -180,7 +201,39 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
-        if (stage!=null) arrange();
+        if (stage!=null) { releaseFinger(); arrange(); }
+    }
+
+    private void openMenu() {
+        if(closed || !immersive) return;
+        releaseFinger();
+        floating.show(control,canVolume,volume.getVisibility()==View.VISIBLE,muted,
+                this::toggleSound,this::showReadings,()->fullScreen(false),()->end(null));
+    }
+    private void command(int type) {
+        if(closed || !control || (Wire.volume(type) && !canVolume)) return;
+        releaseFinger();
+        int id=generation;
+        send(out->{ out.writeByte(type); out.writeInt(id); });
+    }
+    private void fullScreen(boolean enable) {
+        if(closed || floating==null) return;
+        releaseFinger();
+        immersive=enable;
+        top.setVisibility(enable?View.GONE:View.VISIBLE);
+        actions.setVisibility(control && !enable?View.VISIBLE:View.GONE);
+        floating.visible(enable);
+        WindowInsetsController bars=getWindow().getInsetsController();
+        if(bars!=null) {
+            if(enable) {
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            } else bars.show(WindowInsets.Type.systemBars());
+        }
+    }
+    @Override public void onBackPressed() {
+        if(floating!=null && floating.dismiss()) return;
+        if(immersive) fullScreen(false); else super.onBackPressed();
     }
 
     private void arrange() {
@@ -205,10 +258,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         surface(item,WHITE,0,15);
         item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         item.setContentDescription(title);
-        action(item,()->{
-            int id=generation;
-            if (control) send(out->{ out.writeByte(type); out.writeInt(id); });
-        });
+        action(item,()->command(type));
     }
 
     private void contactAt(float x,float y) {
@@ -226,8 +276,29 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
             video.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
     }
 
+    private void sendPad(PadFrame frame) {
+        if(frame==null || closed) return;
+        enqueue(frame.moving(),frame::write);
+        if(!frame.moving()) {
+            main.removeCallbacks(held);
+            if(frame.after!=0) main.postDelayed(held,100);
+        }
+        for(int i=0;i<dots.length;i++) {
+            View dot=dots[i];
+            if(immersive || (frame.after&(1<<i))==0) { dot.setVisibility(View.INVISIBLE); continue; }
+            dot.setAlpha(1f); dot.setVisibility(View.VISIBLE);
+            dot.setTranslationX(video.getLeft()+frame.x(i,video.getWidth())-dp(17));
+            dot.setTranslationY(video.getTop()+frame.y(i,video.getHeight())-dp(17));
+        }
+    }
+
     private final Runnable held=new Runnable() {
         @Override public void run() {
+            if(multi && pad.active() && !closed) {
+                sendPad(pad.heartbeat());
+                main.postDelayed(this,100);
+                return;
+            }
             if (gestureId!=0 && generation==gestureId && !closed && liveTouch) {
                 point(Wire.MOVE,lastX,lastY);
                 main.postDelayed(this,120);
@@ -245,6 +316,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
 
     private void releaseFinger() {
         main.removeCallbacks(held);
+        if(pad.active()) sendPad(pad.release());
         if (liveTouch && gestureId!=0 && !closed) point(Wire.UP,lastX,lastY);
         if (gestureId!=0) contact.animate().alpha(0).setDuration(110).start();
         gestureId=0;
@@ -252,6 +324,14 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
 
     private boolean touch(View v,MotionEvent e) {
         if (!control || closed || v.getWidth()<1 || v.getHeight()<1) return false;
+        if(multi) {
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                releaseFinger();
+                v.requestUnbufferedDispatch(e);
+            }
+            sendPad(pad.event(e,v.getWidth(),v.getHeight(),generation,SystemClock.elapsedRealtime()));
+            return true;
+        }
         float x=Math.max(0,Math.min(1,e.getX()/v.getWidth()));
         float y=Math.max(0,Math.min(1,e.getY()/v.getHeight()));
         switch (e.getActionMasked()) {
@@ -424,7 +504,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     }
                     if(hasStats && (features & Wire.PLAYBACK)!=0 && !listening && !soundDone) {
                         listening=true;
-                        send(out->out.writeByte(Wire.LISTEN));
+                        compact=gaming && (features&Wire.COMPACT)!=0;
+                        int request=compact?Wire.LISTEN_SMALL:Wire.LISTEN;
+                        send(out->out.writeByte(request));
                         main.post(()->{
                             if(closed) return;
                             soundNote="กำลังรับเสียงเครื่อง";
@@ -432,21 +514,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                         });
                     }
                     issue="สิ้นสุดการแชร์หรือการเชื่อมต่อขาดหาย";
-                    main.post(()->{
-                        releaseFinger();
-                        generation=id; width=w; height=h; control=canControl; telemetry=hasStats;
-                        liveTouch=control && (features & Wire.LIVE_TOUCH)!=0;
-                        actions.setVisibility(control?View.VISIBLE:View.GONE);
-                        target=targetFps;
-                        streamLabel=w+" × "+h+"  ·  "+targetFps+" fps  ·  "+StreamSpec.mbps(kbps)+
-                            " Mbps\nถอดรหัสด้วย"+(accelerated?"ฮาร์ดแวร์":"ซอฟต์แวร์");
-                        info.setText("แตะดูสถิติ  ›"); info.setMinHeight(dp(44));
-                        info.setOnClickListener(v->showReadings());
-                        mode.setText(control?"●  ควบคุม":"●  ดูจอ");
-                        message.setVisibility(View.GONE); fit();
-                    });
+                    main.post(()->showStream(id,w,h,features,targetFps,kbps,canControl,accelerated));
                 } else if(type==Wire.SOUND && listening && decoder!=null) {
-                    pcm.read(peer.in);
+                    pcm.read(peer.in,compact);
                     if(closed) break;
                     if(!soundStarted) {
                         soundStarted=true;
@@ -533,6 +603,35 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         }
     }
 
+    void showStream(int id,int w,int h,int features,int targetFps,int kbps,boolean canControl,boolean accelerated) {
+        boolean hasStats=(features&Wire.METRICS)!=0;
+        if(closed) return;
+        boolean first=generation==0;
+        releaseFinger();
+        generation=id; width=w; height=h; control=canControl; telemetry=hasStats;
+        liveTouch=control && (features & Wire.LIVE_TOUCH)!=0;
+        floating.dismiss();
+        canVolume=control && (features&Wire.VOLUME)!=0;
+        multi=liveTouch && hasStats && (features&Wire.MULTI)!=0;
+        actions.setVisibility(control && !immersive?View.VISIBLE:View.GONE);
+        target=targetFps;
+        streamLabel=w+" × "+h+"  ·  "+targetFps+" fps  ·  "+StreamSpec.mbps(kbps)+
+            " Mbps\nถอดรหัสด้วย"+(accelerated?"ฮาร์ดแวร์":"ซอฟต์แวร์");
+        info.setText("แตะดูสถิติ  ›"); info.setMinHeight(dp(44));
+        info.setOnClickListener(v->showReadings());
+        mode.setText("เต็มจอ");
+        mode.setContentDescription("เข้าสู่โหมดเต็มจอ");
+        mode.setPadding(dp(9),0,dp(9),0); mode.setMinHeight(dp(44));
+        mode.setGravity(Gravity.CENTER); surface(mode,ICE,0,14);
+        action(mode,()->fullScreen(true));
+        if(first) {
+            fullScreen(true);
+            if(gaming && !control) toast("ดูอย่างเดียว ให้เครื่องแชร์เลือกดูและควบคุมเพื่อเล่นเกม");
+            else if(gaming && !multi) toast("อัปเดตทั้งสองเครื่องเพื่อใช้หลายจุดสัมผัส");
+        }
+        message.setVisibility(View.GONE); fit();
+    }
+
     private void end(String reason) {
         if (closed) return;
         closed=true;
@@ -549,6 +648,12 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         finish();
     }
     @Override protected void onPause() { releaseFinger(); super.onPause(); }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(!focused) releaseFinger();
+        else if(immersive && !closed && getWindow().getInsetsController()!=null)
+            getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
+    }
     @Override protected void onStop() { end(null); super.onStop(); }
     @Override protected void onDestroy() { end(null); super.onDestroy(); }
 }

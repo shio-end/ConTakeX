@@ -300,6 +300,9 @@ public final class ShareService extends Service {
             DataInputStream in = channel.in;
             long lastAction=-100, lastMove=-100;
             boolean firstAck=initial;
+            boolean usingPad=false,usingSingle=false;
+            int transitions=0;
+            long window=0;
             while (current(channel)) {
                 int type=in.readUnsignedByte();
                 if (type==Wire.ACK) {
@@ -319,8 +322,8 @@ public final class ShareService extends Service {
                     if (current(channel)) lastPong=now; continue;
                 }
                 if (type==Wire.SUBSCRIBE && channel.options) { flow.reports=true; continue; }
-                if (type==Wire.LISTEN && channel.options && flow.reports) {
-                    encoder.listen(); continue;
+                if ((type==Wire.LISTEN || type==Wire.LISTEN_SMALL) && channel.options && flow.reports) {
+                    encoder.listen(type==Wire.LISTEN_SMALL); continue;
                 }
                 if(type==Wire.LEAVE_SOUND && channel.options && flow.reports) {
                     encoder.leaveSound(); continue;
@@ -330,11 +333,42 @@ public final class ShareService extends Service {
                     flow.probe(in.readLong()); encoder.wakeWriter();
                     continue;
                 }
+                if(type==Wire.PAD && channel.options && flow.reports) {
+                    if(usingSingle) throw new IOException("mixed pointer protocols");
+                    usingPad=true;
+                    PadFrame frame=PadFrame.read(in);
+                    Geometry bounds=screen;
+                    long at=SystemClock.elapsedRealtime();
+                    if(!bounds.full || frame.generation!=bounds.id) continue;
+                    if(frame.moving()) {
+                        if(at-lastMove<4) continue;
+                        lastMove=at;
+                    } else {
+                        if(at-window>=1000) { transitions=0; window=at; }
+                        if(++transitions>160) throw new IOException("excess pointer transitions");
+                    }
+                    Runnable action=()->{
+                        if(!current(channel)) return;
+                        boolean stale=SystemClock.elapsedRealtime()-at>200;
+                        if(stale) pointer.release();
+                        boolean ok=!stale && pointer.multi(this,frame,bounds.w,bounds.h);
+                        if(frame.pressed()) {
+                            flow.applied(frame.stamp,SystemClock.elapsedRealtime()-at,ok);
+                            encoder.wakeWriter();
+                        }
+                    };
+                    // Full snapshots include the final position of every prior contact.
+                    if(pendingMove!=null) input.removeCallbacks(pendingMove);
+                    pendingMove=frame.moving()?action:null;
+                    input.post(action); continue;
+                }
                 boolean timed=type==Wire.TIMED_DOWN && flow.reports;
                 long stamp=timed?in.readLong():-1;
                 int id=in.readInt();
                 Geometry g=screen;
                 if (timed || (type>=Wire.DOWN && type<=Wire.UP)) {
+                    if(usingPad) throw new IOException("mixed pointer protocols");
+                    usingSingle=true;
                     int touch=timed?Wire.DOWN:type;
                     float x=in.readFloat(), y=in.readFloat();
                     if (!Wire.valid(x) || !Wire.valid(y)) throw new IOException();
@@ -363,10 +397,28 @@ public final class ShareService extends Service {
                     input.post(action);
                     continue;
                 }
+                if(Wire.volume(type) && channel.options && flow.reports) {
+                    long received=SystemClock.elapsedRealtime();
+                    if(g.id!=id || !g.full || received-lastAction<50) continue;
+                    lastAction=received;
+                    input.post(()->{
+                        if(!current(channel) || SystemClock.elapsedRealtime()-received>250 || !canTouch(id,false)) return;
+                        android.media.AudioManager audio=getSystemService(android.media.AudioManager.class);
+                        if(audio==null || audio.isVolumeFixed()) return;
+                        try {
+                            audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                                    type==Wire.LOUDER?android.media.AudioManager.ADJUST_RAISE:
+                                    android.media.AudioManager.ADJUST_LOWER,android.media.AudioManager.FLAG_SHOW_UI);
+                        } catch(SecurityException denied) { /* Respect device volume policy. */ }
+                    });
+                    continue;
+                }
                 if (type<Wire.GESTURE || type>Wire.RECENTS) throw new IOException();
                 float[] point=new float[4];
                 int duration=1;
                 if (type==Wire.GESTURE) {
+                    if(usingPad) throw new IOException("mixed pointer protocols");
+                    usingSingle=true;
                     for (int i=0; i<4; i++) {
                         float v=in.readFloat();
                         if (!Wire.valid(v)) throw new IOException();

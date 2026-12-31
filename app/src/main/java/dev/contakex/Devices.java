@@ -57,12 +57,12 @@ final class Devices {
         if (!prefs.contains("video.mode")) return StreamSpec.preset(profile());
         try {
             return new StreamSpec(prefs.getInt("video.mode",Wire.FAST),prefs.getInt("video.edge",720),
-                    prefs.getInt("video.fps",60),prefs.getInt("video.kbps",4800));
+                    prefs.getInt("video.fps",60),prefs.getInt("video.kbps",4800)).gaming(prefs.getBoolean("video.game",false));
         } catch (IllegalArgumentException invalid) { return StreamSpec.preset(Wire.FAST); }
     }
     void saveVideo(StreamSpec s) {
         prefs.edit().putInt("quality",s.legacy()).putInt("video.mode",s.mode).putInt("video.edge",s.edge)
-                .putInt("video.fps",s.fps).putInt("video.kbps",s.kbps).apply();
+                .putInt("video.fps",s.fps).putInt("video.kbps",s.kbps).putBoolean("video.game",s.gaming).apply();
     }
     int minutes() { return Retention.safe(prefs.getInt("minutes",10)); }
     void setMinutes(int m) {

@@ -20,7 +20,11 @@ final class Encoder implements AutoCloseable {
     private boolean audioEndSent;
     private long previousPts;
 
-    void listen() { subscribed=true; wakeWriter(); }
+    private boolean compact;
+    void listen(boolean small) {
+        if(subscribed) return;
+        compact=small; subscribed=true; wakeWriter();
+    }
     void leaveSound() { declined=true; stopSound(); }
     private boolean mayRecord() { return !declined && host.soundAllowed(peer); }
     void stopSound() {
@@ -57,7 +61,7 @@ final class Encoder implements AutoCloseable {
         for(int i=0;i<4 && src.poll(audioPacket);i++) {
             if(!mayRecord()) break;
             if(LiveAudio.now()-audioPacket.pts>LiveAudio.MAX_AGE) continue;
-            audioPacket.write(peer.out); any=true;
+            audioPacket.write(peer.out,compact); any=true;
         }
         return any;
     }
@@ -74,7 +78,8 @@ final class Encoder implements AutoCloseable {
         header.writeInt(codec.width); header.writeInt(codec.height);
         int features=control && g.full?Wire.CONTROL|Wire.LIVE_TOUCH|Wire.TIMING:0;
         if(peer.options) features|=Wire.METRICS;
-        if(peer.options && host.soundAllowed(peer)) features|=Wire.PLAYBACK;
+        if(peer.options && control && g.full) features|=Wire.MULTI|Wire.VOLUME;
+        if(peer.options && host.soundAllowed(peer)) features|=Wire.PLAYBACK|Wire.COMPACT;
         header.writeByte(features);
         if(peer.options) {
             header.writeInt(codec.fps); header.writeInt(codec.ceiling/1000);
@@ -120,9 +125,13 @@ final class Encoder implements AutoCloseable {
                 if(packet.header) {
                     ready=true;
                     peer.out.write(packet.data,0,packet.count);
-                } else peer.writeVideo(flow.mark(started),packet.flags,packet.pts,packet.data,packet.count);
+                } else peer.writeVideo(flow.mark(started,packet.config?0:packet.count),packet.flags,packet.pts,packet.data,packet.count);
                 peer.out.flush();
-                if(!packet.header && !packet.config) stats.sent(SystemClock.elapsedRealtime()-started);
+                if(!packet.header && !packet.config) {
+                    long elapsed=SystemClock.elapsedRealtime()-started;
+                    flow.wrote(elapsed,queue.depth());
+                    stats.sent(elapsed);
+                }
                 queue.recycle(packet);
             }
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); }

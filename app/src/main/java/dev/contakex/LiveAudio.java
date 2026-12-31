@@ -12,6 +12,11 @@ final class LiveAudio {
     static final class Block {
         final byte[] pcm=new byte[BYTES];
         long pts,queued;
+        private GameAudio codec;
+        private byte[] compact;
+        private void prepare() {
+            if(codec==null) { codec=new GameAudio(); compact=new byte[GameAudio.BYTES]; }
+        }
         void copy(Block other) {
             pts=other.pts; queued=other.queued;
             System.arraycopy(other.pcm,0,pcm,0,BYTES);
@@ -20,18 +25,23 @@ final class LiveAudio {
             for(byte sample:pcm) if(sample!=0) return false;
             return true;
         }
-        void write(DataOutput out) throws IOException {
+        void write(DataOutput out) throws IOException { write(out,false); }
+        void write(DataOutput out,boolean small) throws IOException {
             out.writeByte(Wire.SOUND);
             out.writeLong(pts);
             boolean zero=silent();
-            out.writeShort(zero?0:BYTES);
-            if(!zero) out.write(pcm);
+            out.writeShort(zero?0:small?GameAudio.BYTES:BYTES);
+            if(zero) return;
+            if(small) { prepare(); codec.pack(pcm,compact); out.write(compact); }
+            else out.write(pcm);
         }
-        void read(DataInput in) throws IOException {
+        void read(DataInput in) throws IOException { read(in,false); }
+        void read(DataInput in,boolean small) throws IOException {
             pts=in.readLong();
             int n=in.readUnsignedShort();
-            if(pts<0 || pts>Long.MAX_VALUE/2 || (n!=0 && n!=BYTES)) throw new IOException("invalid PCM block");
+            if(pts<0 || pts>Long.MAX_VALUE/2 || (n!=0 && n!=(small?GameAudio.BYTES:BYTES))) throw new IOException("invalid PCM block");
             if(n==0) Arrays.fill(pcm,(byte)0);
+            else if(small) { prepare(); in.readFully(compact); codec.unpack(compact,pcm); }
             else in.readFully(pcm);
         }
     }
