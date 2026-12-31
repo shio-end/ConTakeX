@@ -1,6 +1,9 @@
 package dev.contakex;
 
 import android.app.Dialog;
+import java.net.*;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.util.ReflectionHelpers;
 import android.view.*;
 import android.widget.*;
 import org.junit.*;
@@ -65,6 +68,64 @@ public class QualityTest {
             ((View)find(root,"ประหยัดเน็ต").getParent()).performClick();
             find(root,"ยกเลิก").performClick();
             assertEquals(1440,d.video().edge);
+        }
+    }
+    private View sharePanel(View parent) {
+        assertTrue(((View)find(parent,"ความละเอียดที่แชร์").getParent().getParent()).performClick());
+        return ShadowDialog.getLatestDialog().getWindow().getDecorView();
+    }
+    @Test public void senderSelectsBeforePairingAndCanResetWithoutChangingViewer() {
+        try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=ctl.get();
+            Devices book=new Devices(a);
+            book.saveVideo(StreamSpec.preset(0).gaming(true));
+            View root=a.getWindow().getDecorView();
+            ((View)find(root,"แชร์หน้าจอเครื่องนี้").getParent().getParent()).performClick();
+            assertNotNull(find(root,"ให้เครื่องดูเลือก"));
+            View panel=sharePanel(root);
+            assertNull(find(panel,"โหมดเกม"));
+            for(String name:Wire.PROFILES) assertNotNull(find(panel,name));
+            ((View)find(panel,"กำหนดเอง").getParent()).performClick();
+            ((EditText)find(panel,"720")).setText("864");
+            ((EditText)find(panel,"60")).setText("45");
+            ((EditText)find(panel,"4.8")).setText("6.2");
+            find(panel,"ใช้ค่านี้เมื่อแชร์").performClick();
+            StreamSpec stored=new Devices(a).shareVideo();
+            assertEquals(864,stored.edge);
+            assertEquals(45,stored.fps);
+            assertEquals(6200,stored.kbps);
+            assertEquals(864,new Lobby(null,book).shareVideo.edge);
+            panel=sharePanel(root);
+            ((View)find(panel,"ตามจอจริง").getParent()).performClick();
+            find(panel,"ยกเลิก").performClick();
+            assertEquals(864,book.shareVideo().edge);
+            find(sharePanel(root),"ให้เครื่องดูเลือก").performClick();
+            assertNull(book.shareVideo());
+            assertTrue(book.video().gaming);
+            assertEquals(1440,book.video().edge);
+        }
+    }
+    @Test public void changePendingChoiceBeforeProjectionPrompt() throws Exception {
+        try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup();
+            ServerSocket server=new ServerSocket(0,1,InetAddress.getLoopbackAddress());
+            Socket viewer=new Socket(InetAddress.getLoopbackAddress(),server.getLocalPort());
+            Lobby lobby=new Lobby(null,new Devices(ctl.get()))) {
+            MainActivity a=ctl.get();
+            lobby.peer=new Wire(server.accept());
+            lobby.peer.options=true;
+            ReflectionHelpers.setField(a,"lobby",lobby);
+            Object page=ReflectionHelpers.getField(a,"page");
+            ReflectionHelpers.setField(a,"page",page.getClass().getField("WAIT").get(null));
+            a.request(lobby);
+            View root=a.getWindow().getDecorView();
+            assertNotNull(find(root,"อนุญาตให้ดูจอ"));
+            View panel=sharePanel(root);
+            ((View)find(panel,"สมดุล").getParent()).performClick();
+            find(panel,"ใช้ค่านี้เมื่อแชร์").performClick();
+            assertEquals(1080,lobby.shareVideo.edge);
+            assertEquals(1080,new Devices(a).shareVideo().edge);
+            assertFalse((boolean)ReflectionHelpers.getField(a,"granting"));
+            assertNull(ShareService.pending);
         }
     }
 }

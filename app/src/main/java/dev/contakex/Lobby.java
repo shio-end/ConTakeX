@@ -28,12 +28,13 @@ final class Lobby implements Closeable {
         return !closed.get() && approved!=null && approved.permits(devices.approval(slot),control);
     }
     int profile;
+    volatile StreamSpec shareVideo;
     boolean control;
     // Explicit permission for this projection only. Never stored with device approvals.
     volatile boolean sound;
 
     Lobby(Tunnel t,Devices book) {
-        tunnel=t; devices=book;
+        tunnel=t; devices=book; shareVideo=book.shareVideo();
         until=book.minutes()==0 ? Long.MAX_VALUE : SystemClock.elapsedRealtime()+Retention.ttl(book.minutes());
     }
 

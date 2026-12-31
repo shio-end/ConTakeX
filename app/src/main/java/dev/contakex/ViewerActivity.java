@@ -102,7 +102,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
     }
     private boolean timing;
     private android.app.Dialog picker;
-    private volatile boolean selected;
+    private volatile boolean selected,hostSelected;
     private void selectStream(StreamSpec.Source source) {
         if (closed) return;
         mode.setText("ตั้งค่าภาพ");
@@ -467,12 +467,24 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
             while (!closed) {
                 int type=peer.in.readUnsignedByte();
                 lastData=SystemClock.elapsedRealtime();
-                if (type==Wire.SCREEN && decoder==null && !sawOffer) {
+                if ((type==Wire.SCREEN || type==Wire.HOST_SCREEN) && decoder==null && !sawOffer) {
                     sawOffer=true;
                     StreamSpec.Source source=peer.readScreen();
-                    peer.socket.setSoTimeout(Wire.CHOICE_TIMEOUT+10000);
-                    issue="หมดเวลาเลือกภาพ หรือเครื่องแชร์หยุดการเชื่อมต่อ";
-                    main.post(()->selectStream(source));
+                    if(type==Wire.HOST_SCREEN) {
+                        StreamSpec fixed=StreamSpec.read(peer.in);
+                        gaming=devices.video().gaming;
+                        hostSelected=true; selected=true;
+                        peer.socket.setSoTimeout(12000);
+                        issue="เปิดภาพที่เครื่องแชร์กำหนดไม่ได้ ลองลดความละเอียดที่เครื่องแชร์";
+                        main.post(()->{
+                            if(!closed) message.setText("เครื่องแชร์เลือกภาพแล้ว\n"+fixed.description(source));
+                        });
+                        send(out->out.writeByte(Wire.HOST_READY));
+                    } else {
+                        peer.socket.setSoTimeout(Wire.CHOICE_TIMEOUT+10000);
+                        issue="หมดเวลาเลือกภาพ หรือเครื่องแชร์หยุดการเชื่อมต่อ";
+                        main.post(()->selectStream(source));
+                    }
                 } else if (type==Wire.TRUST && !sawOffer && firstPicture && enrollment==null && decoder==null) {
                     byte[] hostPin=new byte[32];
                     peer.in.readFully(hostPin);
@@ -615,7 +627,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         multi=liveTouch && hasStats && (features&Wire.MULTI)!=0;
         actions.setVisibility(control && !immersive?View.VISIBLE:View.GONE);
         target=targetFps;
-        streamLabel=w+" × "+h+"  ·  "+targetFps+" fps  ·  "+StreamSpec.mbps(kbps)+
+        streamLabel=(hostSelected?"ตั้งค่าโดยเครื่องแชร์\n":"")+w+" × "+h+"  ·  "+targetFps+" fps  ·  "+StreamSpec.mbps(kbps)+
             " Mbps\nถอดรหัสด้วย"+(accelerated?"ฮาร์ดแวร์":"ซอฟต์แวร์");
         info.setText("แตะดูสถิติ  ›"); info.setMinHeight(dp(44));
         info.setOnClickListener(v->showReadings());

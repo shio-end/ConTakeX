@@ -49,6 +49,10 @@ final class StreamSpec {
         if (!s.matches("[0-9]{1,2}([.][0-9]{1,3})?")) throw new IllegalArgumentException("Mbps");
         return new java.math.BigDecimal(s).movePointRight(3).intValueExact();
     }
+    String description(Source screen) {
+        int[] fit=size(screen.w,screen.h);
+        return fit[0]+" × "+fit[1]+"  ·  "+screen.limit(fps)+" fps  ·  "+mbps(kbps)+" Mbps";
+    }
     int[] size(int w,int h) { return size(w,h,MAX_SHORT,2); }
     int[] size(int w,int h,int fallback,int alignment) {
         int shortSide=Math.min(w,h), longSide=Math.max(w,h);

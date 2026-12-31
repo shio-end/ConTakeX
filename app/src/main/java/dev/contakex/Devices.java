@@ -53,6 +53,21 @@ final class Devices {
         if (profile<0 || profile>=Wire.PROFILES.length) throw new IllegalArgumentException();
         prefs.edit().putInt("quality",profile).apply();
     }
+    // A null host override leaves the quality decision to the viewer.
+    StreamSpec shareVideo() {
+        if(!prefs.contains("share.mode")) return null;
+        try {
+            return new StreamSpec(prefs.getInt("share.mode",-1),prefs.getInt("share.edge",-1),
+                    prefs.getInt("share.fps",-1),prefs.getInt("share.kbps",-1));
+        } catch(IllegalArgumentException invalid) { return null; }
+    }
+    void saveShareVideo(StreamSpec s) {
+        SharedPreferences.Editor edit=prefs.edit();
+        if(s==null) edit.remove("share.mode").remove("share.edge").remove("share.fps").remove("share.kbps");
+        else edit.putInt("share.mode",s.mode).putInt("share.edge",s.edge)
+                .putInt("share.fps",s.fps).putInt("share.kbps",s.kbps);
+        edit.apply();
+    }
     StreamSpec video() {
         if (!prefs.contains("video.mode")) return StreamSpec.preset(profile());
         try {

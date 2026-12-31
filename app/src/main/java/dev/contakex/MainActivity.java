@@ -368,10 +368,13 @@ public final class MainActivity extends Ui {
         if (a.control && !TouchService.enabled()) { access(); return; }
         sound=false;
         LinearLayout options=column(); options.setPadding(dp(22),0,dp(22),0);
+        body(options,"เครื่องนี้จะ"+(a.control?"ดูและควบคุม":"ดูจอ")+"ซ้ำได้โดยไม่ต้องกดยืนยันอีกระหว่างเปิดรอ จนถึง "+a.date()+
+                " หรือจนกว่าจะหยุดแชร์ ล็อกหน้าจอ หรือ VPN หลุด\n\nวางเครื่องในที่ปลอดภัย เพราะต้องเปิดจอและปลดล็อกไว้",10);
+        shareQuality(options,null);
         playbackChoice(options);
-        new AlertDialog.Builder(this).setTitle("เปิดรอ "+host+" ไหม").setView(options)
-            .setMessage("เครื่องนี้จะ"+(a.control?"ดูและควบคุม":"ดูจอ")+"ซ้ำได้โดยไม่ต้องกดยืนยันอีกระหว่างเปิดรอ จนถึง "+a.date()+
-                " หรือจนกว่าจะหยุดแชร์ ล็อกหน้าจอ หรือ VPN หลุด\n\nวางเครื่องในที่ปลอดภัย เพราะต้องเปิดจอและปลดล็อกไว้")
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(options,-1,-2);
+        new AlertDialog.Builder(this).setTitle("เปิดรอ "+host+" ไหม").setView(scroll)
             .setNegativeButton("ยกเลิก",null).setPositiveButton("เปิดรอ",(dialog,w)->{
                 requestedStandby=host;
                 startPair();
@@ -466,6 +469,37 @@ public final class MainActivity extends Ui {
         });
     }
 
+    private StreamSpec.Source displayInfo() {
+        Display display=getWindowManager().getDefaultDisplay();
+        android.graphics.Point p=new android.graphics.Point();
+        display.getRealSize(p);
+        int hz=Math.round(display.getRefreshRate());
+        return new StreamSpec.Source(p.x,p.y,hz>0?hz:60);
+    }
+
+    private void shareQuality(LinearLayout parent,Lobby pending) {
+        LinearLayout line=add(parent,row(),12);
+        line.setPadding(dp(15),dp(14),dp(12),dp(14));
+        surface(line,CARD,LINE,19);
+        LinearLayout words=column(); flex(line,words);
+        add(words,text("ความละเอียดที่แชร์",17,TEXT,true),0);
+        TextView value=add(words,text("",14,ACCENT,false),3);
+        glyph(line,Glyph.Kind.RIGHT,ACCENT,18,24);
+        Runnable refresh=()->{
+            StreamSpec spec=devices.shareVideo();
+            String detail=spec==null?"ให้เครื่องดูเลือก":spec.description(displayInfo());
+            value.setText(detail);
+            line.setContentDescription("ความละเอียดที่แชร์ "+detail+" แตะเพื่อเปลี่ยน");
+        };
+        refresh.run();
+        action(line,()->VideoPanel.editShare(this,displayInfo(),devices.shareVideo(),spec->{
+            if(pending!=null && (lobby!=pending || granting)) return;
+            devices.saveShareVideo(spec);
+            if(pending!=null) pending.shareVideo=spec;
+            refresh.run();
+        }));
+    }
+
     private void host() {
         requestedStandby=null;
         LinearLayout l=page(Page.HOST);
@@ -474,6 +508,7 @@ public final class MainActivity extends Ui {
         if (!TouchService.enabled()) control=false;
         roleChoice(l,false);
         roleChoice(l,true);
+        shareQuality(l,null);
         playbackChoice(l);
         if(control) body(l,"อีกเครื่องทำรายการในแอปแทนคุณได้ ให้สิทธิ์เฉพาะเครื่องที่ไว้ใจ",14);
         LinearLayout timer=property(l,Glyph.Kind.CLOCK,"ลบรหัสเมื่อไม่ได้เชื่อมต่อ");
@@ -582,7 +617,8 @@ public final class MainActivity extends Ui {
         body(c,(name.isEmpty()?"":name+"  ·  ")+(from.reused?"ใช้รหัสเดิม":"ใช้รหัสใหม่"),6);
         add(c,text(control?"ดูและควบคุม":"ดูอย่างเดียว",18,BLUE,true),12);
         if(from.sound) body(c,"ส่งเสียงจากสื่อและเกมของทั้งเครื่องเมื่อเชื่อมต่อ รวมถึงเมื่อเชื่อมซ้ำระหว่างเปิดรอ",5);
-        body(c,from.peer.options?"อีกเครื่องจะเลือกคุณภาพหลังคุณอนุญาต":Wire.PROFILES[from.profile],4);
+        if(from.peer.options) shareQuality(l,from);
+        else body(c,"เครื่องดูรุ่นเก่า ใช้โหมด"+Wire.PROFILES[from.profile]+" กรุณาอัปเดตเพื่อเลือกความละเอียด",4);
         if (from.peer.offered!=null && from.identity!=null) {
             LinearLayout trust=card(l,12);
             add(trust,text("เชื่อมซ้ำจากนอกบ้าน",18,ACCENT,true),0);
@@ -670,6 +706,18 @@ public final class MainActivity extends Ui {
             });
         }
         add(l,button("หยุดแชร์และปิดการรอ",RED,()->stopSharing(false)),20);
+        if(service!=null?service.controlEnabled():p!=null && p.control) {
+            TextView toggle=add(l,link("ทดสอบการแตะและซูม",ACCENT,()->{}),10);
+            TouchCheck area=add(l,new TouchCheck(this),4);
+            area.setVisibility(View.GONE);
+            toggle.setOnClickListener(v->{
+                boolean show=area.getVisibility()!=View.VISIBLE;
+                area.setVisibility(show?View.VISIBLE:View.GONE);
+                toggle.setText(show?"ปิดพื้นที่ทดสอบ":"ทดสอบการแตะและซูม");
+                if(show) area.post(()->area.requestRectangleOnScreen(
+                        new android.graphics.Rect(0,0,area.getWidth(),area.getHeight())));
+            });
+        }
         if (trusted) add(l,button("ถอนสิทธิ์และลบเครื่อง",0,()->{
             new AlertDialog.Builder(this).setTitle("หยุดและลบสิทธิ์เครื่องนี้ทันทีไหม")
                 .setMessage("ลบชื่อ IP และรหัสของอุปกรณ์นี้ออกจากเครื่องแชร์ การใช้งานครั้งหน้าต้องจับคู่ใหม่")
@@ -778,7 +826,7 @@ public final class MainActivity extends Ui {
                 if (page!=Page.LIVE) live();
                 if (ShareService.live!=null) {
                     ShareService service=ShareService.live;
-                    String heading=service.waiting()?"เปิดรอนอกบ้านอยู่":service.selecting()?"รออีกเครื่องเลือกภาพ":"กำลังแชร์หน้าจอ";
+                    String heading=service.waiting()?"เปิดรอนอกบ้านอยู่":service.selecting()?"กำลังตั้งค่าภาพ":"กำลังแชร์หน้าจอ";
                     if (!heading.contentEquals(liveTitle.getText())) liveTitle.setText(heading);
                     String note=service.description();
                     if (!note.contentEquals(network.getText())) network.setText(note);

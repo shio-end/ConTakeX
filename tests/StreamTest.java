@@ -22,14 +22,14 @@ public final class StreamTest {
     static void updates() throws Exception {
         String hash="0123456789abcdef";
         hash+=hash; hash+=hash;
-        String text="versionCode=8\nversionName=0.8.0\nsha256="+hash+"\n";
+        String text="versionCode=9\nversionName=0.9.0\nsha256="+hash+"\n";
         UpdateFeed feed=manifest(text);
-        check(feed.newer(7) && !feed.newer(8) && !feed.newer(9));
-        check(feed.apk().equals(UpdateFeed.BASE+"ConTakeX-0.8.0.apk"));
+        check(feed.newer(8) && !feed.newer(9) && !feed.newer(10));
+        check(feed.apk().equals(UpdateFeed.BASE+"ConTakeX-0.9.0.apk"));
         check(UpdateFeed.due(UpdateFeed.DAY+5,5) && !UpdateFeed.due(UpdateFeed.DAY,5));
-        reject(()->manifest(text.replace("0.8.0","../file")));
-        reject(()->manifest(text.replace("0.8.0","https://example.com")));
-        reject(()->manifest(text.replace("=8","=-1")));
+        reject(()->manifest(text.replace("0.9.0","../file")));
+        reject(()->manifest(text.replace("0.9.0","https://example.com")));
+        reject(()->manifest(text.replace("=9","=-1")));
         reject(()->manifest(text.replace("sha256","hash")));
         reject(()->manifest("<html>Not Found</html>"));
         reject(()->UpdateFeed.read(new ByteArrayInputStream(new byte[2049])));
@@ -49,14 +49,27 @@ public final class StreamTest {
                 check(viewer.in.readUnsignedByte()==Wire.WAIT);
             }
             check(host.options);
-            host.sendScreen(new StreamSpec.Source(1220,2712,120));
+            host.sendScreen(new StreamSpec.Source(1220,2712,120),null);
             check(viewer.in.readUnsignedByte()==Wire.SCREEN);
             StreamSpec.Source screen=viewer.readScreen();
             check(screen.w==1220 && screen.h==2712 && screen.hz==120);
             StreamSpec request=new StreamSpec(StreamSpec.CUSTOM,960,90,8250);
             request.write(viewer.out); viewer.out.flush();
-            StreamSpec result=StreamSpec.read(host.in);
+            StreamSpec result=host.receiveChoice(null);
             check(result.mode==StreamSpec.CUSTOM && result.edge==960 && result.fps==90 && result.kbps==8250);
+
+            for(int i=0;i<=StreamSpec.CUSTOM;i++) {
+                StreamSpec fixed=i==StreamSpec.CUSTOM?request:StreamSpec.preset(i);
+                host.sendScreen(screen,fixed);
+                check(viewer.in.readUnsignedByte()==Wire.HOST_SCREEN);
+                check(viewer.readScreen().h==2712);
+                StreamSpec offer=StreamSpec.read(viewer.in);
+                check(offer.edge==fixed.edge && offer.fps==fixed.fps && offer.kbps==fixed.kbps);
+                viewer.out.writeByte(Wire.HOST_READY); viewer.out.flush();
+                check(host.receiveChoice(fixed)==fixed);
+            }
+            request.write(viewer.out); viewer.out.flush();
+            reject(()->host.receiveChoice(StreamSpec.preset(0)));
         }
     }
     public static void main(String[] args) throws Exception {

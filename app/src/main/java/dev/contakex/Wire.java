@@ -23,12 +23,21 @@ final class Wire implements Closeable {
     static final int DOWN=11, MOVE=12, UP=13;
     static final int OFFER=0x43545803, TRUST=14, RESUME=0x43545804;
     static final int SCREEN=16, CHOOSE=17, OPTIONS=0x100;
+    static final int HOST_SCREEN=30, HOST_READY=31;
     static final int CHOICE_TIMEOUT=120000;
     boolean options;
     byte[] offered;
-    void sendScreen(StreamSpec.Source s) throws IOException {
-        out.writeByte(SCREEN);
-        out.writeInt(s.w); out.writeInt(s.h); out.writeInt(s.hz); out.flush();
+    void sendScreen(StreamSpec.Source s,StreamSpec fixed) throws IOException {
+        out.writeByte(fixed==null?SCREEN:HOST_SCREEN);
+        out.writeInt(s.w); out.writeInt(s.h); out.writeInt(s.hz);
+        if(fixed!=null) fixed.write(out);
+        out.flush();
+    }
+    StreamSpec receiveChoice(StreamSpec fixed) throws IOException {
+        if(fixed==null) return StreamSpec.read(in);
+        // A host preset can only be acknowledged, never changed by the remote.
+        if(in.readUnsignedByte()!=HOST_READY) throw new IOException("expected host preset acknowledgement");
+        return fixed;
     }
     StreamSpec.Source readScreen() throws IOException {
         try { return new StreamSpec.Source(in.readInt(),in.readInt(),in.readInt()); }

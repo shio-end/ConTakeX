@@ -39,24 +39,32 @@ final class PadGesture {
     }
     private boolean dispatch(PadFrame f,int width,int height) {
         int next=f==null?0:f.after;
-        int duration=f!=null && f.moving()?5:1;
+        // Android validates the first sample against exactly the previously held contacts.
+        // Start an added pointer at the next key time, then end both segments together.
+        int startNew=mask!=0 && (next&~mask)!=0?1:0;
+        int duration=f!=null && f.moving()?5:startNew+1;
         try {
             GestureDescription.Builder builder=new GestureDescription.Builder();
-            for(int i=0;i<held.length;i++) {
-                int bit=1<<i;
-                if(((mask|next)&bit)==0) continue;
-                boolean keep=(next&bit)!=0;
-                int px=f==null?x[i]:f.x(i,width),py=f==null?y[i]:f.y(i,height);
-                Path path=new Path();
-                if(held[i]==null) path.moveTo(px,py);
-                else {
-                    path.moveTo(x[i],y[i]);
-                    if(px!=x[i] || py!=y[i]) path.lineTo(px,py);
+            // The framework appends new pointers. Keep them last even when a lower slot was freed.
+            for(int pass=0;pass<2;pass++) {
+                int pending=pass==0?mask:next&~mask;
+                while(pending!=0) {
+                    int i=Integer.numberOfTrailingZeros(pending);
+                    int bit=1<<i;
+                    pending&=~bit;
+                    boolean keep=(next&bit)!=0;
+                    int px=f==null?x[i]:f.x(i,width),py=f==null?y[i]:f.y(i,height);
+                    Path path=new Path();
+                    if(held[i]==null) path.moveTo(px,py);
+                    else {
+                        path.moveTo(x[i],y[i]);
+                        if(px!=x[i] || py!=y[i]) path.lineTo(px,py);
+                    }
+                    StrokeDescription stroke=held[i]==null?new StrokeDescription(path,startNew,duration-startNew,keep):
+                            held[i].continueStroke(path,0,duration,keep);
+                    builder.addStroke(stroke);
+                    held[i]=keep?stroke:null; x[i]=px; y[i]=py;
                 }
-                StrokeDescription stroke=held[i]==null?new StrokeDescription(path,0,duration,keep):
-                        held[i].continueStroke(path,0,duration,keep);
-                builder.addStroke(stroke);
-                held[i]=keep?stroke:null; x[i]=px; y[i]=py;
             }
             boolean ok=target.dispatch(builder.build());
             mask=next;

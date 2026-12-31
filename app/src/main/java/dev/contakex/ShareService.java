@@ -27,6 +27,7 @@ public final class ShareService extends Service {
     private volatile Encoder stream;
     MediaProjection projection() { return projection; }
     boolean soundAllowed(Wire peer) { return current(peer) && session.sound && !selecting(); }
+    boolean controlEnabled() { return session!=null && session.control; }
     boolean soundEnabled() { return session!=null && session.sound; }
     void disableSound() {
         session.sound=false;
@@ -257,8 +258,9 @@ public final class ShareService extends Service {
                 if (channel.options) {
                     Geometry g=screen;
                     channel.socket.setSoTimeout(Wire.CHOICE_TIMEOUT);
-                    channel.sendScreen(new StreamSpec.Source(g.w,g.h,refreshHz()));
-                    choice=StreamSpec.read(channel.in);
+                    StreamSpec fixed=session.shareVideo;
+                    channel.sendScreen(new StreamSpec.Source(g.w,g.h,refreshHz()),fixed);
+                    choice=channel.receiveChoice(fixed);
                     if (!current(channel) || !unlocked() || !session.tunnel.alive(this) ||
                             SystemClock.elapsedRealtime()>=chooseUntil ||
                             (initial && session.reused && !session.devices.has(session.slot)) ||
@@ -357,8 +359,8 @@ public final class ShareService extends Service {
                             encoder.wakeWriter();
                         }
                     };
-                    // Full snapshots include the final position of every prior contact.
-                    if(pendingMove!=null) input.removeCallbacks(pendingMove);
+                    // Keep the last two-finger move before a lift so apps can finish scaling.
+                    if(frame.moving() && pendingMove!=null) input.removeCallbacks(pendingMove);
                     pendingMove=frame.moving()?action:null;
                     input.post(action); continue;
                 }
