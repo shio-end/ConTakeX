@@ -8,7 +8,7 @@ final class CastQueue {
     static final class Packet {
         byte[] data=new byte[0];
         int count,flags;
-        long pts;
+        long pts,queuedAt;
         boolean header,config;
         void reserve(int n) {
             if (data.length<n) data=new byte[Math.max(16384,n+n/4)];
@@ -50,6 +50,7 @@ final class CastQueue {
                 return dropped+1;
             }
         }
+        p.queuedAt=now;
         pending.addLast(p); notifyAll(); return dropped;
     }
     synchronized void wake() { signalled=true; notifyAll(); }

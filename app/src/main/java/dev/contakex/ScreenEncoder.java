@@ -19,9 +19,11 @@ final class ScreenEncoder implements AutoCloseable {
     int rate;
 
     static ScreenEncoder open(VirtualDisplay display,int w,int h,int dpi,int hz,
-                              StreamSpec choice,boolean legacy) throws IOException {
+                              StreamSpec choice,boolean legacy,boolean localTest) throws IOException {
         int target=Math.min(hz,choice.fps);
-        int[][] attempts={{2160,2,target},{2160,16,target},{2160,2,60},{1440,2,60},
+        // Preserve high refresh at 1440p or 1080p when native resolution is too large.
+        int[][] attempts={{2160,2,target},{2160,16,target},{1440,2,target},{1080,2,target},
+                {2160,2,90},{1440,2,90},{1080,2,90},{2160,2,60},{1440,2,60},
                 {1080,2,60},{1080,16,30},{720,2,30},{720,16,24},{480,16,24}};
         List<MediaCodecInfo> hardware=new ArrayList<>();
         try {
@@ -41,13 +43,16 @@ final class ScreenEncoder implements AutoCloseable {
                 int candidates=pass==0?hardware.size():1;
                 for(int i=0;i<candidates;i++) {
                     MediaCodecInfo c=pass==0?hardware.get(i):null;
+                    int limit=choice.kbps*1000;
                     if(c!=null) try {
-                        if(!c.getCapabilitiesForType(MIME).getVideoCapabilities()
-                                .areSizeAndRateSupported(size[0],size[1],fps)) continue;
+                        MediaCodecInfo.VideoCapabilities caps=c.getCapabilitiesForType(MIME).getVideoCapabilities();
+                        if(!caps.areSizeAndRateSupported(size[0],size[1],fps)) continue;
+                        limit=Math.min(limit,caps.getBitrateRange().getUpper());
+                        if(limit<500000) continue;
                     } catch (RuntimeException e) { continue; }
                     for(int n=0;n<2;n++) {
                         try {
-                            return new ScreenEncoder(display,size,dpi,fps,choice,c,n==0);
+                            return new ScreenEncoder(display,size,dpi,fps,hz,choice,c,n==0,limit,localTest);
                         } catch(IOException|RuntimeException unavailable) { /* Retry without vendor hints. */ }
                     }
                 }
@@ -56,19 +61,21 @@ final class ScreenEncoder implements AutoCloseable {
         throw new IOException("No supported AVC encoder");
     }
 
-    private ScreenEncoder(VirtualDisplay display,int[] size,int dpi,int fps,StreamSpec spec,
-                          MediaCodecInfo selected,boolean hints) throws IOException {
+    private ScreenEncoder(VirtualDisplay display,int[] size,int dpi,int fps,int refresh,StreamSpec spec,
+                          MediaCodecInfo selected,boolean hints,int limit,boolean localTest) throws IOException {
         this.display=display;
-        width=size[0]; height=size[1]; this.fps=fps; ceiling=spec.kbps*1000;
-        rate=spec.mode==Wire.FAST?Math.max(500000,ceiling/2):ceiling;
+        width=size[0]; height=size[1]; this.fps=fps; ceiling=limit;
+        rate=localTest?ceiling:VideoFlow.initialRate(ceiling);
         MediaFormat f=MediaFormat.createVideoFormat(MIME,width,height);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE,rate);
         f.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
         f.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-        f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,(float)fps);
-        f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,spec.mode==Wire.FAST?100000L:300000L);
+        // Throttle only when a lower cadence was requested. Filtering a display
+        // already at the target rate can discard frames on small timing variations.
+        if(fps<refresh) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,(float)fps);
+        f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,spec.mode==Wire.FAST || spec.isHighSpeed()?100000L:300000L);
         if (hints) {
             f.setInteger(MediaFormat.KEY_PRIORITY,0);
             f.setInteger(MediaFormat.KEY_LATENCY,0);

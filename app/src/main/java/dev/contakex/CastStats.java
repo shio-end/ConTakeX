@@ -38,6 +38,29 @@ final class CastStats {
         captured=written=lost=slowest=0;
         start=now; return s;
     }
+    static int videoKbps(long bytes,long ms) {
+        return ms<=0?0:(int)Math.round(bytes*8.0/ms);
+    }
+
+    // Track complete compressed frames until their local presentation is scheduled.
+    // PTS identifies a frame, but is never subtracted from the viewer's clock.
+    static final class DecodeTimes {
+        private final long[] pts=new long[32], start=new long[32];
+        private int next,peak;
+        synchronized void received(long id,long nowNs) {
+            pts[next]=id; start[next]=nowNs;
+            next=(next+1)%pts.length;
+        }
+        synchronized void submitted(long id,long whenNs) {
+            for(int i=0;i<pts.length;i++) {
+                if(start[i]==0 || pts[i]!=id) continue;
+                peak=Math.max(peak,(int)Math.round((whenNs-start[i])/1000000.0));
+                start[i]=0;
+                return;
+            }
+        }
+        synchronized int takeMax() { int value=peak; peak=0; return value; }
+    }
     static int fps(int n,long ms) { return ms<=0?0:(int)Math.round(n*1000.0/ms); }
 
     // One frame queued can be normal codec pipeline depth, not congestion.

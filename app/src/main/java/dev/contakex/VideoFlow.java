@@ -8,6 +8,19 @@ final class VideoFlow {
     private long totalBytes,atSample,sampledAt=-1,measuredAt=-1000;
     private int delivery,pressure;
     private boolean blocked;
+    private long lastSampleAck=-1;
+    private int beforeBackoff;
+    private boolean highRate;
+
+    // Size the socket for one round trip plus a short burst. The codec and ACK loop
+    // impose their own latency limits. The kernel can apply a different buffer size.
+    synchronized int socketBytes(int rate) {
+        long ms=best==Long.MAX_VALUE?32:Math.min(80,Math.max(12,best)+16);
+        return (int)Math.min(512*1024,Math.max(40*1024,rate*ms/8000));
+    }
+    static int initialRate(int ceiling) {
+        return Math.min(ceiling,8000000);
+    }
     private long lastBackoff=-1000, lastAck=-1;
     synchronized void wrote(long duration,int depth) {
         // React to a stalled write before the next round trip can confirm congestion.
@@ -74,6 +87,10 @@ final class VideoFlow {
         long excess=age(now)-base();
         // Under a sudden capacity collapse, avoid adding another burst to a stalled link.
         boolean starved=sent-acknowledged>=5 && lastAck>=0 && now-lastAck>=48 && excess>50;
+        // A few large frames can already represent hundreds of milliseconds if the link
+        // collapses. Stop feeding the socket earlier when a large burst is outstanding.
+        long pendingBytes=sent-acknowledged>=128?Long.MAX_VALUE:totalBytes-bytesAt[acknowledged&127];
+        if(highRate && pendingBytes>256*1024 && excess>=42 && now-lastAck>=45) starved=true;
         if (!recovering && sent-acknowledged>=2 && (excess>105 || starved) && now-lastRequest>=1000) {
             recovering=true; requested=false;
         }
@@ -91,6 +108,7 @@ final class VideoFlow {
     synchronized int bitrate(long now,int current,int ceiling) {
         if (checked>=0 && now-checked<(blocked?40:80)) return current;
         checked=now;
+        highRate=ceiling>=8000000;
         long extra=Math.max(age(now),recent)-base();
         recent=0;
         boolean stalled=blocked;
@@ -99,6 +117,7 @@ final class VideoFlow {
         boolean early=stalled || (pressure>=3 && extra>=28);
         if(extra>55 || early) {
             increased=now;
+            beforeBackoff=current;
             if(now-lastBackoff<110 && extra<115) return current;
             lastBackoff=now;
             int percent=extra>150?58:extra>95?72:extra>55||stalled?84:90;
@@ -111,9 +130,20 @@ final class VideoFlow {
             return Math.min(ceiling,Math.max(Math.min(600000,ceiling),cut));
         }
         if (increased<0) increased=now;
-        if (acknowledged>0 && !recovering && extra<23 && pressure==0 && now-increased>=750) {
-            increased=now;
-            return Math.min(ceiling,current+Math.max(60000,Math.min(ceiling/18,current/9)));
+        // Gain bandwidth quickly on a clear link. Do not interpret a still image, an
+        // isolated small ACK or a paused stream as proof of spare capacity.
+        if(current>=ceiling || recovering || lastAck==lastSampleAck || pressure!=0 || extra>=23)
+            return current;
+        boolean recentDelivery=delivery>0 && now-measuredAt<400;
+        boolean busy=highRate && recentDelivery && delivery>=current*0.60;
+        boolean probing=beforeBackoff>0 && now-lastBackoff<1400 && current>=beforeBackoff*0.65;
+        boolean clear=busy && extra<=13 && !probing;
+        long interval=clear?240:busy?480:750;
+        if(now-increased>=interval && now-lastBackoff>=400) {
+            if(recentDelivery && delivery<current/4) return current;
+            increased=now; lastSampleAck=lastAck;
+            int gain=clear?current/3:busy?current/12:Math.min(ceiling/18,current/9);
+            return Math.min(ceiling,current+Math.max(60000,gain));
         }
         return current;
     }

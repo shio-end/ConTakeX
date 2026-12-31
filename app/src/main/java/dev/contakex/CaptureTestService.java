@@ -110,7 +110,7 @@ public final class CaptureTestService extends Service {
         }
     }
     private CaptureSample.Result sample(Point size,int dpi,int hz) throws java.io.IOException {
-        try(ScreenEncoder encoder=ScreenEncoder.open(display,size.x,size.y,dpi,hz,job.spec,false)) {
+        try(ScreenEncoder encoder=ScreenEncoder.open(display,size.x,size.y,dpi,hz,job.spec,false,true)) {
             long ready=SystemClock.elapsedRealtime()+1000;
             int previous=-1;
             CaptureSample sample=null;

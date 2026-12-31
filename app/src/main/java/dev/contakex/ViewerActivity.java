@@ -67,7 +67,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         volume.setVisibility(View.GONE);
         refreshReadings(); toast(note);
     }
-    private int shown,received,target;
+    private int shown,received,target,receivedKbps,decodeMs;
     private String streamLabel="";
     private TextView readings;
     private android.app.AlertDialog statsDialog;
@@ -79,7 +79,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 s==null?"กำลังรอข้อมูลเครื่องแชร์":
                 "เครื่องแชร์   "+(s.hardware?"ฮาร์ดแวร์":"ซอฟต์แวร์")+"\n"+
                 "เข้ารหัส  "+s.encoded+"   •   ส่ง  "+s.sent+" fps\n"+
-                "ข้ามก่อนส่ง  "+s.dropped+" fps   •   "+StreamSpec.mbps(s.kbps)+" Mbps\n"+
+                "ข้ามก่อนส่ง  "+s.dropped+" fps   •   เป้า "+StreamSpec.mbps(s.kbps)+" Mbps\n"+
                 "รอเขียนข้อมูลนานสุด  "+s.writeMs+" ms";
         String tap=control?"\n\nไปกลับผ่านแอป   "+elapsed(roundTrip):"";
         if(control && telemetry) tap+="\nแตะไปกลับล่าสุด   "+elapsed(touchRoundTrip)+
@@ -87,7 +87,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 (touchRoundTrip>=0 && !acceptedTouch?"\nAndroid ปฏิเสธคำสั่งล่าสุด":"")+
                 "\nเวลานี้ยังไม่รวมภาพตอบกลับ";
         readings.setText(streamLabel+"\n"+(multi?"ควบคุมได้ 4 จุดสัมผัส":control?"ควบคุมได้ 1 จุด":"ดูอย่างเดียว")+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
-                "   •   ส่งขึ้นจอ  "+shown+" fps"+tap+"\n\n"+
+                "   •   ส่งขึ้นจอ  "+shown+" fps\n"+
+                "รับวิดีโอจริง  "+StreamSpec.mbps(receivedKbps)+" Mbps\n"+
+                "รับครบจนส่งขึ้นจอนานสุด  "+decodeMs+" ms"+tap+"\n\n"+
                 CastStats.diagnosis(s,received,shown,roundTrip,touchHandling,target));
     }
     private void showReadings() {
@@ -461,6 +463,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
             boolean sawOffer=false,subscribed=false,listening=false,soundStarted=false,soundDone=false;
             LiveAudio.Block pcm=new LiveAudio.Block();
             int count=0;
+            long videoBytes=0;
             boolean firstPicture=!remote;
             Approval enrollment=null;
             long check=SystemClock.elapsedRealtime();
@@ -507,7 +510,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     if (decoder!=null) { decoder.close(); decoder=null; }
                     issue="เปิดวิดีโอไม่ได้ ลองลดคุณภาพแล้วจับคู่ใหม่";
                     decoder=new Decoder(surface,w,h,targetFps,sync);
-                    count=0; check=SystemClock.elapsedRealtime();
+                    count=0; videoBytes=0; check=SystemClock.elapsedRealtime();
                     boolean accelerated=decoder.hardware;
                     boolean hasStats=(features & Wire.METRICS)!=0;
                     if(hasStats && !subscribed) {
@@ -572,7 +575,8 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     if (delta>=0 && delta<=12000) roundTrip=delta;
                 } else if (type==Wire.VIDEO && decoder!=null) {
                     int seq=peer.in.readInt();
-                    if(decoder.read(peer.in)) count++;
+                    int payload=decoder.read(peer.in);
+                    if(payload>0) { count++; videoBytes+=payload; }
                     if (firstPicture && seq>=2) {
                         if (rememberedCode && !devices.has(slot)) { issue="รหัสหมดอายุ กรุณาจับคู่ใหม่"; return; }
                         firstPicture=false;
@@ -595,10 +599,12 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     if (now-check>=1000) {
                         int fps=CastStats.fps(decoder.rendered(),now-check);
                         int incoming=CastStats.fps(count,now-check); count=0;
+                        int kbps=CastStats.videoKbps(videoBytes,now-check); videoBytes=0;
+                        int decode=decoder.times.takeMax();
                         check=now;
                         String suffix=roundTrip<0?"":"  ·  "+roundTrip+" ms";
                         main.post(()->{
-                            shown=fps; received=incoming;
+                            shown=fps; received=incoming; receivedKbps=kbps; decodeMs=decode;
                             info.setText(String.format(Locale.US,"%d×%d  ·  %d fps",width,height,fps)+suffix+"  ›");
                             refreshReadings();
                         });
@@ -627,7 +633,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         multi=liveTouch && hasStats && (features&Wire.MULTI)!=0;
         actions.setVisibility(control && !immersive?View.VISIBLE:View.GONE);
         target=targetFps;
-        streamLabel=(hostSelected?"ตั้งค่าโดยเครื่องแชร์\n":"")+w+" × "+h+"  ·  "+targetFps+" fps  ·  "+StreamSpec.mbps(kbps)+
+        streamLabel=(hostSelected?"ตั้งค่าโดยเครื่องแชร์\n":"")+w+" × "+h+"  ·  "+targetFps+" fps  ·  สูงสุด "+StreamSpec.mbps(kbps)+
             " Mbps\nถอดรหัสด้วย"+(accelerated?"ฮาร์ดแวร์":"ซอฟต์แวร์");
         info.setText("แตะดูสถิติ  ›"); info.setMinHeight(dp(44));
         info.setOnClickListener(v->showReadings());

@@ -128,4 +128,34 @@ public class QualityTest {
             assertNull(ShareService.pending);
         }
     }
+    @Test public void highSpeedWorksWithGameToggleAndPersistsOnBothSides() {
+        try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=ctl.get();
+            Devices book=new Devices(a);
+            StreamSpec.Source fast=new StreamSpec.Source(1440,3200,120);
+            Dialog d=VideoPanel.show(a,fast,StreamSpec.preset(1),book::saveVideo,()->fail());
+            View root=d.getWindow().getDecorView();
+            ((View)find(root,"เน็ตความเร็วสูง").getParent()).performClick();
+            find(root,"โหมดเกม").performClick();
+            assertNotNull(find(root,"1440 × 3200  ·  120 fps  ·  60 Mbps"));
+            find(root,"เริ่มรับภาพ").performClick();
+            assertTrue(book.video().isHighSpeed());
+            assertTrue(book.video().gaming);
+            d=VideoPanel.editShare(a,new StreamSpec.Source(1080,2400,60),null,book::saveShareVideo);
+            root=d.getWindow().getDecorView();
+            ((View)find(root,"เน็ตความเร็วสูง").getParent()).performClick();
+            assertNotNull(find(root,"1080 × 2400  ·  60 fps  ·  60 Mbps"));
+            find(root,"ใช้ค่านี้เมื่อแชร์").performClick();
+            assertTrue(new Lobby(null,new Devices(a)).shareVideo.isHighSpeed());
+            d=VideoPanel.editShare(a,fast,book.shareVideo(),book::saveShareVideo);
+            root=d.getWindow().getDecorView();
+            assertTrue(((View)find(root,"เน็ตความเร็วสูง").getParent()).isSelected());
+            ((EditText)find(root,"120")).setText("90");
+            assertFalse(((View)find(root,"เน็ตความเร็วสูง").getParent()).isSelected());
+            assertNotNull(find(root,"1440 × 3200  ·  90 fps  ·  60 Mbps"));
+            find(root,"ใช้ค่านี้เมื่อแชร์").performClick();
+            assertEquals(90,book.shareVideo().fps);
+            assertTrue(book.video().isHighSpeed());
+        }
+    }
 }

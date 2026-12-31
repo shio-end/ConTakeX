@@ -18,6 +18,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
     private long lastShown;
     private final int target;
     private final FramePacer pacer;
+    final CastStats.DecodeTimes times=new CastStats.DecodeTimes();
     private final LiveAudio.Sync sync;
     final boolean hardware;
     private volatile long latestPts;
@@ -44,22 +45,26 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
         } catch (RuntimeException e) { close(); throw e; }
     }
 
-    boolean read(DataInputStream in) throws IOException,InterruptedException {
+    int read(DataInputStream in) throws IOException,InterruptedException {
         int flags=in.readInt();
         long pts=in.readLong();
         int n=Wire.length(in.readInt());
         if ((flags & ~(MediaCodec.BUFFER_FLAG_CODEC_CONFIG|MediaCodec.BUFFER_FLAG_KEY_FRAME))!=0)
             throw new IOException();
+        // Receive this packet while the hardware is still working on the preceding frame.
+        // Never hold a codec input buffer while waiting for a slow network read.
+        if(scratch.length<n) scratch=new byte[n];
+        in.readFully(scratch,0,n);
+        boolean video=(flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0;
+        if(video) times.received(pts,System.nanoTime());
         Integer index=inputs.poll(4,TimeUnit.SECONDS);
         if (failed || index==null) throw new IOException();
         ByteBuffer b=codec.getInputBuffer(index);
         if (n>b.remaining()) throw new IOException();
-        if (scratch.length<n) scratch=new byte[n];
-        in.readFully(scratch,0,n);
         b.put(scratch,0,n);
-        if ((flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0) { latestPts=pts; waiting.incrementAndGet(); }
+        if(video) { latestPts=pts; waiting.incrementAndGet(); }
         codec.queueInputBuffer(index,0,n,pts,flags);
-        return (flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0;
+        return video?n:0;
     }
 
     private byte[] scratch=new byte[65536];
@@ -75,8 +80,10 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
             // The remote presentation timestamp is not on this phone's clock.
             if (show) {
                 long submitted=pacer.schedule(info.presentationTimeUs,System.nanoTime(),queued);
+                long pts=info.presentationTimeUs;
                 c.releaseOutputBuffer(i,submitted);
-                sync.displayed(info.presentationTimeUs,submitted/1000L);
+                times.submitted(pts,submitted);
+                sync.displayed(pts,submitted/1000L);
             }
             else c.releaseOutputBuffer(i,false);
             if (show) { frames.incrementAndGet(); lastShown=now; }

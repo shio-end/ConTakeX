@@ -15,6 +15,8 @@ final class VideoPanel {
     private final LinearLayout[] tiles=new LinearLayout[6];
     private final TextView[] titles=new TextView[6], details=new TextView[6];
     private final TextView preview,submit,summary;
+    private final LinearLayout speed;
+    private final TextView speedTitle,speedDetail;
     private final EditText width,frames,rate;
     private final LinearLayout widthRow;
     private int mode;
@@ -73,14 +75,19 @@ final class VideoPanel {
             toggle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             toggle.setSaveEnabled(false); toggle.setChecked(gaming); toggle.setMinHeight(a.dp(44));
             a.add(game,toggle,0);
-            a.add(game,a.text("720p  ·  60 fps  ·  ลดการใช้เน็ตของเสียง",13,SOFT,false),0);
+            a.add(game,a.text("ลดการใช้เน็ตของเสียงและเลือกความละเอียดได้",13,SOFT,false),0);
             toggle.setOnCheckedChangeListener((v,on)->{
                 gaming=on;
-                if(on) bind(StreamSpec.preset(Wire.FAST)); else update();
+                if(on && !speedSelected()) bind(StreamSpec.preset(Wire.FAST)); else update();
             });
         }
+        speed=a.add(root,a.column(),12);
+        speed.setPadding(a.dp(14),a.dp(10),a.dp(14),a.dp(10));
+        speedTitle=a.add(speed,a.text("เน็ตความเร็วสูง",16,TEXT,true),0);
+        speedDetail=a.add(speed,a.text("ตามจอจริง  ·  สูงสุด 120 fps และ 60 Mbps",13,SOFT,false),1);
+        a.action(speed,()->bind(StreamSpec.highSpeed()));
         for (int i=0;i<ORDER.length;i+=2) {
-            LinearLayout row=a.add(root,a.row(),i==0?15:8);
+            LinearLayout row=a.add(root,a.row(),8);
             row.setBaselineAligned(false);
             tile(row,ORDER[i]); a.gap(row,8); tile(row,ORDER[i+1]);
         }
@@ -146,18 +153,25 @@ final class VideoPanel {
     }
     private void bind(StreamSpec s) {
         binding=true; mode=s.mode;
-        for(int i:ORDER) {
-            boolean on=i==mode;
-            tiles[i].setSelected(on);
-            a.surface(tiles[i],on?BLUE:BG,on?0:LINE,14);
-            titles[i].setTextColor(on?WHITE:TEXT);
-            details[i].setTextColor(on?0xffe2f3ff:SOFT);
-        }
         widthRow.setVisibility(mode==StreamSpec.CUSTOM?View.VISIBLE:View.GONE);
         width.setText(String.valueOf(s.edge));
         frames.setText(String.valueOf(s.fps));
         rate.setText(StreamSpec.mbps(s.kbps));
         binding=false; update();
+    }
+    private boolean speedSelected() { return speed.isSelected(); }
+    private void selection(boolean fast) {
+        speed.setSelected(fast);
+        a.surface(speed,fast?BLUE:ICE,fast?0:LINE,14);
+        speedTitle.setTextColor(fast?WHITE:ACCENT);
+        speedDetail.setTextColor(fast?0xffe2f3ff:SOFT);
+        for(int i:ORDER) {
+            boolean on=i==mode && !fast;
+            tiles[i].setSelected(on);
+            a.surface(tiles[i],on?BLUE:BG,on?0:LINE,14);
+            titles[i].setTextColor(on?WHITE:TEXT);
+            details[i].setTextColor(on?0xffe2f3ff:SOFT);
+        }
     }
     private StreamSpec read() {
         try {
@@ -169,6 +183,7 @@ final class VideoPanel {
     }
     private void update() {
         StreamSpec s=read();
+        selection(s!=null && s.isHighSpeed());
         submit.setEnabled(s!=null); submit.setAlpha(s==null?.45f:1f);
         preview.setTextColor(s==null?RED:TEXT);
         if (s==null) {
@@ -178,7 +193,9 @@ final class VideoPanel {
         }
         String size=s.edge==0?"ตามจอจริง":s.edge+"p";
         preview.setText(screen!=null?s.description(screen):size+"  ·  "+s.fps+" fps  ·  "+StreamSpec.mbps(s.kbps)+" Mbps");
-        summary.setText(use==Use.SHARE?"ใช้กับการแชร์ครั้งถัดไปด้วย อัปเดตทั้งสองเครื่องเป็น 0.9.0 ขึ้นไปเพื่อให้เครื่องดูรับค่านี้อัตโนมัติ":
+        summary.setText(s.isHighSpeed()?(use==Use.TEST?"ทดสอบความเร็วสูงสุดของตัวเข้ารหัสในเครื่อง":
+                "ปรับบิตเรตตามเครือข่าย วิดีโออาจใช้เน็ตถึง 27 GB ต่อชั่วโมง ค่าจริงขึ้นกับจอและตัวเข้ารหัส"):
+                use==Use.SHARE?"ใช้กับการแชร์ครั้งถัดไปด้วย อัปเดตทั้งสองเครื่องเป็น 0.9.0 ขึ้นไปเพื่อให้เครื่องดูรับค่านี้อัตโนมัติ":
                 use==Use.TEST?"ทดสอบในเครื่องเท่านั้น ค่านี้ไม่เปลี่ยนโหมดการรับภาพ":screen==null?"คำนวณด้านยาวอัตโนมัติ ปรับอีกครั้งได้ก่อนรับภาพ":
                 "ค่าที่ขออาจลดลงตามจอ ตัวเข้ารหัส และเครือข่าย");
     }

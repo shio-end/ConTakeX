@@ -11,7 +11,7 @@ src=app/src/main
 "$tools/aapt2" compile --dir "$src/res" -o "$out/res.zip"
 sed 's/<manifest /<manifest package="dev.contakex" /' "$src/AndroidManifest.xml" > "$out/AndroidManifest.xml"
 "$tools/aapt2" link -I "$android" --manifest "$out/AndroidManifest.xml" --min-sdk-version 30 \
-    --target-sdk-version 35 --version-code 9 --version-name 0.9.0 \
+    --target-sdk-version 35 --version-code 10 --version-name 0.10.0 \
     --java "$out/gen" -o "$out/app.apk" "$out/res.zip"
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$android" \
     -classpath "$tools/core-lambda-stubs.jar" -d "$out/classes" \

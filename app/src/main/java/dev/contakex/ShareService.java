@@ -445,7 +445,8 @@ public final class ShareService extends Service {
         String status=!soundEnabled()?"ปิดเสียงเครื่อง":waiting() || selecting() || encoder==null?
                 "ส่งเสียงเมื่อเชื่อมต่อ":encoder.soundStatus();
         return session.remote +
-            (session.control ? "  •  ดูและควบคุม" : "  •  ดูอย่างเดียว")+"\n"+status;
+            (session.control ? "  •  ดูและควบคุม" : "  •  ดูอย่างเดียว")+"\n"+status+
+            (encoder==null?"":"\nรอคิวส่งภาพนานสุด  "+encoder.queueDelayMs()+" ms");
     }
 
     void finish() {

@@ -19,6 +19,8 @@ final class Encoder implements AutoCloseable {
     private final LiveAudio.Block audioPacket=new LiveAudio.Block();
     private boolean audioEndSent;
     private long previousPts;
+    private volatile int activeRate;
+    private volatile int queueDelayMs;
 
     private boolean compact;
     void listen(boolean small) {
@@ -71,7 +73,8 @@ final class Encoder implements AutoCloseable {
     }
     private void configure(ShareService.Geometry g,int dpi,StreamSpec choice,boolean control) throws IOException {
         if(codec!=null) { codec.close(); codec=null; }
-        codec=ScreenEncoder.open(display,g.w,g.h,dpi,host.refreshHz(),choice,!peer.options);
+        codec=ScreenEncoder.open(display,g.w,g.h,dpi,host.refreshHz(),choice,!peer.options,false);
+        activeRate=codec.rate;
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         DataOutputStream header=new DataOutputStream(bytes);
         header.writeByte(Wire.FORMAT); header.writeInt(g.id);
@@ -89,15 +92,27 @@ final class Encoder implements AutoCloseable {
         queue.format(format);
     }
 
+    int queueDelayMs() { return queueDelayMs; }
+
     void wakeWriter() { queue.wake(); }
     private void send() {
-        long ping=-1000;
+        long ping=-1000,bufferCheck=-1000;
+        int buffer=0,maxWait=0;
         boolean ready=false;
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         try {
             while(queue.active() && host.current(peer)) {
                 long now=SystemClock.elapsedRealtime();
                 if(ready) {
+                    if(now-bufferCheck>=250) {
+                        int requested=flow.socketBytes(activeRate);
+                        if(Math.abs(requested-buffer)>buffer/5) {
+                            try { peer.socket.setSendBufferSize(requested); }
+                            catch(java.net.SocketException ignored) { /* Keep OS defaults. */ }
+                            buffer=requested;
+                        }
+                        bufferCheck=now;
+                    }
                     boolean flush=false;
                     long[] tap=flow.takeTap();
                     if(tap!=null) {
@@ -114,7 +129,10 @@ final class Encoder implements AutoCloseable {
                         peer.out.writeByte(Wire.PING); peer.out.writeLong(now); flush=true;
                     }
                     CastStats.Snapshot report=stats.sample(now);
-                    if(report!=null && flow.reports) { report.write(peer.out); flush=true; }
+                    if(report!=null) {
+                        queueDelayMs=maxWait; maxWait=0;
+                        if(flow.reports) { report.write(peer.out); flush=true; }
+                    }
                     if(writeSound()) flush=true;
                     if(flush) peer.out.flush();
                 }
@@ -128,6 +146,7 @@ final class Encoder implements AutoCloseable {
                 } else peer.writeVideo(flow.mark(started,packet.config?0:packet.count),packet.flags,packet.pts,packet.data,packet.count);
                 peer.out.flush();
                 if(!packet.header && !packet.config) {
+                    maxWait=Math.max(maxWait,(int)(started-packet.queuedAt));
                     long elapsed=SystemClock.elapsedRealtime()-started;
                     flow.wrote(elapsed,queue.depth());
                     stats.sent(elapsed);
@@ -141,7 +160,6 @@ final class Encoder implements AutoCloseable {
 
     void stream(Lobby session,int dpi,StreamSpec choice) throws IOException {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
-        peer.socket.setSendBufferSize((choice.mode==Wire.FAST?40:96)*1024);
         int generation=0;
         MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
         new Thread(this::send,"cast-writer").start();
@@ -153,6 +171,7 @@ final class Encoder implements AutoCloseable {
             }
             startSound();
             codec.adjust(flow,SystemClock.elapsedRealtime());
+            activeRate=codec.rate;
             int index=codec.next(info);
             if(index<0) continue;
             try {
