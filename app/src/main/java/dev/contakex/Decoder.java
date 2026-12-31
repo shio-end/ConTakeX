@@ -17,11 +17,13 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
     private final AtomicInteger waiting=new AtomicInteger();
     private long lastShown;
     private final int target;
+    private final LiveAudio.Sync sync;
     final boolean hardware;
     private volatile long latestPts;
     private volatile boolean failed;
 
-    Decoder(Surface screen,int w,int h,int fps) throws IOException {
+    Decoder(Surface screen,int w,int h,int fps,LiveAudio.Sync sync) throws IOException {
+        this.sync=sync;
         target=fps;
         try { screen.setFrameRate(fps,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
         catch(IllegalStateException|IllegalArgumentException ignored) {}
@@ -70,7 +72,11 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
             int queued=waiting.updateAndGet(n->Math.max(0,n-1));
             boolean show=CastStats.show(queued,now-lastShown,info.presentationTimeUs>=latestPts,target);
             // The remote presentation timestamp is not on this phone's clock.
-            if (show) c.releaseOutputBuffer(i,System.nanoTime());
+            if (show) {
+                long submitted=System.nanoTime();
+                c.releaseOutputBuffer(i,submitted);
+                sync.displayed(info.presentationTimeUs,submitted/1000L);
+            }
             else c.releaseOutputBuffer(i,false);
             if (show) { frames.incrementAndGet(); lastShown=now; }
         } catch (IllegalStateException e) { failed=true; }

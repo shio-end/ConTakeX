@@ -27,7 +27,7 @@ public final class MainActivity extends Ui {
     private final java.util.Map<String,TextView> savedRows=new java.util.HashMap<>();
     private TextView timer, network, status;
     private Runnable expiry;
-    private boolean granting, control, visible;
+    private boolean granting, control, visible, sound;
     private int profile=0;
     private String ip="";
     private EditText address, digits;
@@ -193,7 +193,7 @@ public final class MainActivity extends Ui {
     private void home() {
         closeLobby();
         requestedStandby=null;
-        ip=""; control=false;
+        ip=""; control=false; sound=false;
         devices.sweep();
         LinearLayout l=page(Page.HOME);
         if (wide) title(l,"เชื่อมต่ออุปกรณ์");
@@ -366,7 +366,10 @@ public final class MainActivity extends Ui {
         Approval a=devices.approval(key);
         if (a==null) { saved(); toast("สิทธิ์หมดอายุ กรุณาจับคู่ใหม่"); return; }
         if (a.control && !TouchService.enabled()) { access(); return; }
-        new AlertDialog.Builder(this).setTitle("เปิดรอ "+host+" ไหม")
+        sound=false;
+        LinearLayout options=column(); options.setPadding(dp(22),0,dp(22),0);
+        playbackChoice(options);
+        new AlertDialog.Builder(this).setTitle("เปิดรอ "+host+" ไหม").setView(options)
             .setMessage("เครื่องนี้จะ"+(a.control?"ดูและควบคุม":"ดูจอ")+"ซ้ำได้โดยไม่ต้องกดยืนยันอีกระหว่างเปิดรอ จนถึง "+a.date()+
                 " หรือจนกว่าจะหยุดแชร์ ล็อกหน้าจอ หรือ VPN หลุด\n\nวางเครื่องในที่ปลอดภัย เพราะต้องเปิดจอและปลดล็อกไว้")
             .setNegativeButton("ยกเลิก",null).setPositiveButton("เปิดรอ",(dialog,w)->{
@@ -446,14 +449,32 @@ public final class MainActivity extends Ui {
         });
     }
 
+    private void playbackChoice(LinearLayout l) {
+        LinearLayout card=card(l,12);
+        Switch toggle=new Switch(this);
+        toggle.setText("ส่งเสียงเครื่อง"); toggle.setTextColor(TEXT); toggle.setTextSize(17);
+        toggle.setTypeface(Typeface.DEFAULT_BOLD); toggle.setChecked(sound);
+        toggle.setSwitchPadding(dp(12)); toggle.setMinHeight(dp(44));
+        toggle.setSaveEnabled(false);
+        add(card,toggle,0);
+        body(card,"เสียงสื่อและเกมที่อนุญาตจากทั้งเครื่อง ไม่ใช้ไมค์",1);
+        TextView detail=body(card,"Android อาจขอสิทธิ์บันทึกเสียง ใช้เน็ตเพิ่มประมาณ 1.54 Mbps เมื่อมีเสียง ส่งเสียงทุกครั้งที่เชื่อมต่อในการแชร์รอบนี้",7);
+        detail.setVisibility(sound?View.VISIBLE:View.GONE);
+        toggle.setOnCheckedChangeListener((v,on)->{
+            sound=on;
+            detail.setVisibility(on?View.VISIBLE:View.GONE);
+        });
+    }
+
     private void host() {
         requestedStandby=null;
         LinearLayout l=page(Page.HOST);
         title(l,"แชร์หน้าจอเครื่องนี้");
-        body(l,"เลือกสิทธิ์ให้อีกเครื่อง",4);
+        body(l,"อัดจอส่งสดผ่าน Tailscale โดยไม่เก็บไฟล์",4);
         if (!TouchService.enabled()) control=false;
         roleChoice(l,false);
         roleChoice(l,true);
+        playbackChoice(l);
         if(control) body(l,"อีกเครื่องทำรายการในแอปแทนคุณได้ ให้สิทธิ์เฉพาะเครื่องที่ไว้ใจ",14);
         LinearLayout timer=property(l,Glyph.Kind.CLOCK,"ลบรหัสเมื่อไม่ได้เชื่อมต่อ");
         timer.addView(text(devices.policy(),15,ACCENT,true));
@@ -479,6 +500,10 @@ public final class MainActivity extends Ui {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},42);
             return;
         }
+        if(sound && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},43);
+            return;
+        }
         NotificationManager notifications=getSystemService(NotificationManager.class);
         NotificationChannel channel=notifications.getNotificationChannel("live");
         if (!notifications.areNotificationsEnabled() ||
@@ -495,14 +520,14 @@ public final class MainActivity extends Ui {
             if (a==null || (a.control && !TouchService.enabled())) { toast("กรุณาตรวจสิทธิ์อุปกรณ์"); return; }
             lobby=new Lobby(t,devices);
             lobby.standby=true; lobby.approved=a; lobby.slot=key; lobby.remote=other;
-            lobby.pin=null; lobby.control=a.control;
+            lobby.pin=null; lobby.control=a.control; lobby.sound=sound;
             LinearLayout wait=page(Page.APPROVE);
             title(wait,"เตรียมเปิดรอนอกบ้าน");
             body(wait,"ยืนยันการแชร์จอกับ Android เพื่อเปิดรอ "+other,12);
             grantScreen(lobby);
             return;
         }
-        lobby=new Lobby(t,devices); lobby.control=control;
+        lobby=new Lobby(t,devices); lobby.control=control; lobby.sound=sound;
         LinearLayout l=page(Page.WAIT);
         title(l,"รออีกเครื่องเชื่อมต่อ");
         body(l,"ใช้รหัสใหม่ด้านล่าง หรือเลือกใช้รหัสเดิมที่ยังไม่หมดอายุบนมือถือที่ใช้ดูจอ",4);
@@ -514,7 +539,7 @@ public final class MainActivity extends Ui {
         TextView number=add(c,text(code.substring(0,4)+" "+code.substring(4),35,BLUE,true),2);
         number.setTypeface(Typeface.MONOSPACE,Typeface.BOLD); number.setLetterSpacing(.04f);
         timer=body(c,"การลบรหัส • "+devices.policy(),12);
-        body(l,control?"โหมดดูและควบคุม":"โหมดดูอย่างเดียว",18);
+        body(l,(control?"โหมดดูและควบคุม":"โหมดดูอย่างเดียว")+(sound?"  ·  ส่งเสียงเครื่อง":"  ·  ปิดเสียงเครื่อง"),18);
         cancel(l);
         lobby.open(this);
         Lobby expiring=lobby;
@@ -526,7 +551,17 @@ public final class MainActivity extends Ui {
 
     @Override public void onRequestPermissionsResult(int id,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(id,permissions,results);
-        if (id!=42 || (page!=Page.HOST && requestedStandby==null)) return;
+        if (page!=Page.HOST && requestedStandby==null) return;
+        if (id==43) {
+            sound=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
+            if(!sound) {
+                toast("ไม่ได้รับสิทธิ์เสียง จะแชร์เฉพาะภาพ");
+                if(page==Page.HOST) host();
+            }
+            startPair(); return;
+        }
+        if (id!=42) return;
         if (results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED) startPair();
         else toast("เปิดการแจ้งเตือนเพื่อให้เห็นปุ่มหยุดแชร์ระหว่างใช้งาน");
     }
@@ -546,6 +581,7 @@ public final class MainActivity extends Ui {
         String name=devices.name(host);
         body(c,(name.isEmpty()?"":name+"  ·  ")+(from.reused?"ใช้รหัสเดิม":"ใช้รหัสใหม่"),6);
         add(c,text(control?"ดูและควบคุม":"ดูอย่างเดียว",18,BLUE,true),12);
+        if(from.sound) body(c,"ส่งเสียงจากสื่อและเกมของทั้งเครื่องเมื่อเชื่อมต่อ รวมถึงเมื่อเชื่อมซ้ำระหว่างเปิดรอ",5);
         body(c,from.peer.options?"อีกเครื่องจะเลือกคุณภาพหลังคุณอนุญาต":Wire.PROFILES[from.profile],4);
         if (from.peer.offered!=null && from.identity!=null) {
             LinearLayout trust=card(l,12);
@@ -624,6 +660,15 @@ public final class MainActivity extends Ui {
             body(c,"เปิดแอปหน้านี้ไว้ที่เครื่องแชร์ก่อนออกจากบ้าน และวางในที่ปลอดภัย จอต้องเปิดอยู่และไม่ล็อก",10);
             body(c,"เครื่องที่อนุญาตจะเชื่อมซ้ำได้โดยไม่ต้องยืนยันจนกว่าจะหยุดแชร์หรือสิทธิ์หมดอายุ",10);
         } else body(c,"ปิดหน้าจอหรือแตะหยุดแชร์ในการแจ้งเตือนเพื่อจบการเชื่อมต่อ",10);
+        if(service!=null?service.soundEnabled():p!=null && p.sound) {
+            TextView stop=add(l,button("ปิดการส่งเสียงเครื่อง",0,()->{}),18);
+            stop.setOnClickListener(v->{
+                if(ShareService.live!=null) ShareService.live.disableSound();
+                if(ShareService.pending!=null) ShareService.pending.sound=false;
+                stop.setVisibility(View.GONE);
+                network.setText("ปิดการส่งเสียงแล้ว");
+            });
+        }
         add(l,button("หยุดแชร์และปิดการรอ",RED,()->stopSharing(false)),20);
         if (trusted) add(l,button("ถอนสิทธิ์และลบเครื่อง",0,()->{
             new AlertDialog.Builder(this).setTitle("หยุดและลบสิทธิ์เครื่องนี้ทันทีไหม")

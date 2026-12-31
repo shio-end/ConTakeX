@@ -24,6 +24,16 @@ public final class ShareService extends Service {
     private final TouchService.Pointer pointer=new TouchService.Pointer();
     private boolean remembered;
     private MediaProjection projection;
+    private volatile Encoder stream;
+    MediaProjection projection() { return projection; }
+    boolean soundAllowed(Wire peer) { return current(peer) && session.sound && !selecting(); }
+    boolean soundEnabled() { return session!=null && session.sound; }
+    void disableSound() {
+        session.sound=false;
+        Encoder encoder=stream;
+        if(encoder!=null) encoder.stopSound();
+        if(running()) announce();
+    }
     private DisplayManager manager;
     private int captureW, captureH;
     private volatile long lastPong;
@@ -57,7 +67,7 @@ public final class ShareService extends Service {
         return new Notification.Builder(this,"live")
             .setSmallIcon(R.drawable.notify).setOngoing(true)
             .setContentTitle(waiting() ? "ConTakeX • เปิดรอเครื่องที่อนุญาต" : control ? "ConTakeX • กำลังแชร์และรับการควบคุม" : "ConTakeX • กำลังแชร์หน้าจอ")
-            .setContentText(address + "  •  แตะเพื่อกลับไปที่แอป")
+            .setContentText(address + (soundEnabled() ? (waiting()?"  •  เปิดเสียงเมื่อเชื่อมต่อ":"  •  อนุญาตส่งเสียงเครื่อง"):"  •  แตะเพื่อกลับไปที่แอป"))
             .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),flags))
             .addAction(new Notification.Action.Builder(null,"หยุดแชร์",
                 PendingIntent.getService(this,1,stopIntent(this),flags)).build()).build();
@@ -123,6 +133,8 @@ public final class ShareService extends Service {
                     || (session.approved!=null && !session.permitsReturn()) || (session.control && !TouchService.enabled())) {
                 finish(); return;
             }
+            if(soundEnabled() && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) disableSound();
             long now=SystemClock.elapsedRealtime(), deadline=chooseUntil;
             if (!waiting() && (deadline==0 ? now-lastPong>12000 : now>=deadline)) {
                 pointer.release();
@@ -138,6 +150,8 @@ public final class ShareService extends Service {
         }
         if (live!=null || pending==null) { if (live==null) stopSelf(); return START_NOT_STICKY; }
         session=pending; pending=null;
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) session.sound=false;
         live=this; active.set(true);
         try {
             startForeground(71,notice(session.remote,session.control),
@@ -252,7 +266,8 @@ public final class ShareService extends Service {
                 }
                 lastPong=SystemClock.elapsedRealtime();
                 chooseUntil=0;
-                new Thread(()->receive(channel,flow,initial,encoder::wakeWriter),"commands").start();
+                stream=encoder;
+                new Thread(()->receive(channel,flow,initial,encoder),"commands").start();
                 encoder.stream(session,dpi,choice);
             } catch (IOException transport) {
                 // A trusted peer may reconnect to this same projection.
@@ -260,6 +275,7 @@ public final class ShareService extends Service {
                 failed=true;
                 android.util.Log.w("ConTakeX","Video stopped",problem);
             } finally {
+                stream=null;
                 Wire.close(channel);
                 boolean fatal=failed;
                 main.post(()->{
@@ -274,7 +290,7 @@ public final class ShareService extends Service {
         },"capture").start();
     }
 
-    private void receive(Wire channel,VideoFlow flow,boolean initial,Runnable wakeWriter) {
+    private void receive(Wire channel,VideoFlow flow,boolean initial,Encoder encoder) {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         int acked=0;
         Runnable pendingMove=null;
@@ -303,9 +319,15 @@ public final class ShareService extends Service {
                     if (current(channel)) lastPong=now; continue;
                 }
                 if (type==Wire.SUBSCRIBE && channel.options) { flow.reports=true; continue; }
+                if (type==Wire.LISTEN && channel.options && flow.reports) {
+                    encoder.listen(); continue;
+                }
+                if(type==Wire.LEAVE_SOUND && channel.options && flow.reports) {
+                    encoder.leaveSound(); continue;
+                }
                 if (!session.control) throw new IOException();
                 if (type==Wire.PROBE) {
-                    flow.probe(in.readLong()); wakeWriter.run();
+                    flow.probe(in.readLong()); encoder.wakeWriter();
                     continue;
                 }
                 boolean timed=type==Wire.TIMED_DOWN && flow.reports;
@@ -330,7 +352,7 @@ public final class ShareService extends Service {
                         boolean accepted=!stale && pointer.input(this,id,touch,px,py);
                         if(timed) {
                             flow.applied(stamp,SystemClock.elapsedRealtime()-received,accepted);
-                            wakeWriter.run();
+                            encoder.wakeWriter();
                         }
                     };
                     // UP already carries its final coordinates. Preserve any different last move.
@@ -365,12 +387,17 @@ public final class ShareService extends Service {
     }
 
     String description() {
+        Encoder encoder=stream;
+        String status=!soundEnabled()?"ปิดเสียงเครื่อง":waiting() || selecting() || encoder==null?
+                "ส่งเสียงเมื่อเชื่อมต่อ":encoder.soundStatus();
         return session.remote +
-            (session.control ? "  •  ดูและควบคุม" : "  •  ดูอย่างเดียว");
+            (session.control ? "  •  ดูและควบคุม" : "  •  ดูอย่างเดียว")+"\n"+status;
     }
 
     void finish() {
         if (!active.getAndSet(false)) return;
+        Encoder encoder=stream;
+        if(encoder!=null) encoder.stopSound();
         pointer.release();
         if (remembered) session.devices.disconnected(session.slot);
         live=null;

@@ -37,6 +37,36 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
     private volatile CastStats.Snapshot sourceStats;
     private volatile boolean acceptedTouch;
     private boolean telemetry;
+    private final LiveAudio.Sync sync=new LiveAudio.Sync();
+    private volatile SoundPlayer player;
+    private volatile boolean muted;
+    private Glyph volume;
+    private String soundNote="เครื่องแชร์ไม่ได้ส่งเสียง";
+
+    private void toggleSound() {
+        muted=!muted; volume.muteIcon(muted);
+        SoundPlayer current=player;
+        if(current!=null) current.mute(muted);
+        refreshReadings();
+    }
+    private String soundDescription() {
+        SoundPlayer current=player;
+        if(current==null) return soundNote;
+        if(muted) return "ปิดเสียงที่เครื่องดู";
+        return current.signal()?"เสียงเครื่อง • สเตอริโอ 48 kHz":"ไม่มีเสียงสื่อ หรือแอปต้นทางป้องกันเสียง";
+    }
+    private void stopSound() {
+        SoundPlayer current=player;
+        player=null;
+        if(current!=null) current.close();
+    }
+    private void soundEnded(String note) {
+        if(closed) return;
+        stopSound();
+        soundNote=note;
+        volume.setVisibility(View.GONE);
+        refreshReadings(); toast(note);
+    }
     private int shown,received,target;
     private String streamLabel="";
     private TextView readings;
@@ -56,7 +86,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 "\nเครื่องแชร์รับและส่งคำสั่ง   "+elapsed(touchHandling)+
                 (touchRoundTrip>=0 && !acceptedTouch?"\nAndroid ปฏิเสธคำสั่งล่าสุด":"")+
                 "\nเวลานี้ยังไม่รวมภาพตอบกลับ";
-        readings.setText(streamLabel+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
+        readings.setText(streamLabel+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
                 "   •   ส่งขึ้นจอ  "+shown+" fps"+tap+"\n\n"+
                 CastStats.diagnosis(s,received,shown,roundTrip,touchHandling,target));
     }
@@ -115,6 +145,10 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         mode=text("เชื่อมต่อ…",13,BLUE,true); top.addView(mode);
         info=text("",12,TEXT,false); info.setGravity(Gravity.CENTER);
         flex(top,info);
+        volume=glyph(top,Glyph.Kind.SOUND,BLUE,23,46);
+        volume.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        volume.muteIcon(false); volume.setVisibility(View.GONE);
+        action(volume,this::toggleSound);
         TextView exit=button("จบ",0,()->end(null));
         surface(exit,0xffffe9ed,0,16); exit.setTextColor(RED); exit.setMinHeight(dp(48)); exit.setMinWidth(dp(56));
         top.addView(exit);
@@ -344,7 +378,8 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 main.post(()->message.setText("รออนุญาตจากเครื่องแชร์\n\nIP เครื่องนี้  "+tunnel.ip.getHostAddress()+label));
             }
             new Thread(this::writeInput,"input").start();
-            boolean sawOffer=false,subscribed=false;
+            boolean sawOffer=false,subscribed=false,listening=false,soundStarted=false,soundDone=false;
+            LiveAudio.Block pcm=new LiveAudio.Block();
             int count=0;
             boolean firstPicture=!remote;
             Approval enrollment=null;
@@ -379,13 +414,22 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     if (id<1 || w<16 || h<16 || w>StreamSpec.MAX_LONG || h>StreamSpec.MAX_LONG || Math.min(w,h)>StreamSpec.MAX_SHORT) throw new IOException();
                     if (decoder!=null) { decoder.close(); decoder=null; }
                     issue="เปิดวิดีโอไม่ได้ ลองลดคุณภาพแล้วจับคู่ใหม่";
-                    decoder=new Decoder(surface,w,h,targetFps);
+                    decoder=new Decoder(surface,w,h,targetFps,sync);
                     count=0; check=SystemClock.elapsedRealtime();
                     boolean accelerated=decoder.hardware;
                     boolean hasStats=(features & Wire.METRICS)!=0;
                     if(hasStats && !subscribed) {
                         subscribed=true;
                         send(out->out.writeByte(Wire.SUBSCRIBE));
+                    }
+                    if(hasStats && (features & Wire.PLAYBACK)!=0 && !listening && !soundDone) {
+                        listening=true;
+                        send(out->out.writeByte(Wire.LISTEN));
+                        main.post(()->{
+                            if(closed) return;
+                            soundNote="กำลังรับเสียงเครื่อง";
+                            volume.setVisibility(View.VISIBLE);
+                        });
                     }
                     issue="สิ้นสุดการแชร์หรือการเชื่อมต่อขาดหาย";
                     main.post(()->{
@@ -401,6 +445,26 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                         mode.setText(control?"●  ควบคุม":"●  ดูจอ");
                         message.setVisibility(View.GONE); fit();
                     });
+                } else if(type==Wire.SOUND && listening && decoder!=null) {
+                    pcm.read(peer.in);
+                    if(closed) break;
+                    if(!soundStarted) {
+                        soundStarted=true;
+                        SoundPlayer audio=new SoundPlayer(sync,
+                                ()->main.post(()->{
+                                    if(closed) return;
+                                    send(out->out.writeByte(Wire.LEAVE_SOUND));
+                                    soundEnded("เปิดเสียงไม่ได้ ยังดูวิดีโอได้ตามปกติ");
+                                }));
+                        player=audio;
+                        audio.mute(muted);
+                    }
+                    SoundPlayer current=player;
+                    if(current!=null) current.offer(pcm);
+                } else if(type==Wire.SOUND_END && listening) {
+                    boolean failed=peer.in.readBoolean();
+                    listening=false; soundDone=true;
+                    main.post(()->soundEnded(failed?"เครื่องแชร์รับเสียงไม่ได้ ยังส่งภาพได้ตามปกติ":"เครื่องแชร์หยุดส่งเสียงแล้ว"));
                 } else if (type==Wire.STATS && decoder!=null && subscribed) {
                     sourceStats=CastStats.Snapshot.read(peer.in);
                     main.post(this::refreshReadings);
@@ -464,6 +528,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         } finally {
             String reason=issue;
             main.post(()->end(reason));
+            stopSound();
             if (decoder!=null) decoder.close();
         }
     }
@@ -477,6 +542,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         if (remembered) devices.disconnected(slot);
         main.removeCallbacks(held);
         main.removeCallbacks(monitor);
+        stopSound();
         writer.close();
         Wire.close(socket);
         if (reason!=null) toast(reason);

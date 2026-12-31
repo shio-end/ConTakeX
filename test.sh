@@ -2,11 +2,16 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build/tests
-javac -encoding UTF-8 -d build/tests app/src/main/java/dev/contakex/{CastStats,CaptureSample,CastQueue,Wire,StreamSpec,UpdateFeed,InputPump,Retention,VideoFlow,Approval,MutualTls}.java tests/{WireTest,TrustTest,FlowTest,StreamTest,CastTest}.java
+javac -encoding UTF-8 -d build/tests app/src/main/java/dev/contakex/{LiveAudio,CastStats,CaptureSample,CastQueue,Wire,StreamSpec,UpdateFeed,InputPump,Retention,VideoFlow,Approval,MutualTls}.java tests/{WireTest,TrustTest,FlowTest,StreamTest,CastTest,LiveAudioTest}.java
 java -cp build/tests dev.contakex.WireTest
 java -cp build/tests dev.contakex.FlowTest
 java -cp build/tests dev.contakex.StreamTest
 java -cp build/tests dev.contakex.CastTest
+java -cp build/tests dev.contakex.LiveAudioTest
+if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " libx264 "; then
+    javac -encoding UTF-8 -cp build/tests -d build/tests tests/AvLoopback.java
+    java -cp build/tests dev.contakex.AvLoopback
+fi
 store=$(mktemp -d build/tests/keys.XXXXXXXX)
 for role in viewer host; do
     keytool -genkeypair -keyalg EC -groupname secp256r1 -alias test -storepass test-only \

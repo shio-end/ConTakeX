@@ -29,6 +29,8 @@ final class Lobby implements Closeable {
     }
     int profile;
     boolean control;
+    // Explicit permission for this projection only. Never stored with device approvals.
+    volatile boolean sound;
 
     Lobby(Tunnel t,Devices book) {
         tunnel=t; devices=book;

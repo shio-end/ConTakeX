@@ -5,6 +5,7 @@ import android.media.MediaCodec;
 import android.os.SystemClock;
 import java.io.*;
 
+/** In-memory live recorder. Multiplex AVC, optional device playback and responses on one VPN socket. */
 final class Encoder implements AutoCloseable {
     private final VideoFlow flow;
     private final Wire peer;
@@ -13,6 +14,53 @@ final class Encoder implements AutoCloseable {
     private final CastQueue queue=new CastQueue();
     private final CastStats stats=new CastStats(SystemClock.elapsedRealtime());
     private ScreenEncoder codec;
+    private volatile PlaybackSource sound;
+    private volatile boolean subscribed,declined;
+    private final LiveAudio.Block audioPacket=new LiveAudio.Block();
+    private boolean audioEndSent;
+    private long previousPts;
+
+    void listen() { subscribed=true; wakeWriter(); }
+    void leaveSound() { declined=true; stopSound(); }
+    private boolean mayRecord() { return !declined && host.soundAllowed(peer); }
+    void stopSound() {
+        PlaybackSource src=sound;
+        if(src!=null) src.close();
+        wakeWriter();
+    }
+    String soundStatus() {
+        PlaybackSource src=sound;
+        if(declined) return "เครื่องดูหยุดรับเสียง";
+        if(src==null) return "รอเครื่องดูรับเสียง";
+        if(src.failed || src.ended) return "รับเสียงเครื่องไม่ได้";
+        return src.recording?"กำลังส่งเสียงเครื่อง":"กำลังเตรียมเสียง";
+    }
+    private void startSound() {
+        if(sound==null && subscribed && mayRecord()) {
+            PlaybackSource src=new PlaybackSource(host.projection(),this::mayRecord,this::wakeWriter);
+            sound=src;
+            src.start();
+        }
+    }
+    private boolean writeSound() throws IOException {
+        if(!subscribed || declined || audioEndSent) return false;
+        PlaybackSource src=sound;
+        if(!host.soundAllowed(peer) || (src!=null && src.ended)) {
+            audioEndSent=true;
+            peer.out.writeByte(Wire.SOUND_END);
+            peer.out.writeBoolean(src!=null && src.failed);
+            return true;
+        }
+        if(src==null) return false;
+        boolean any=false;
+        // Bound each burst so a backlog cannot starve video or acknowledgement packets.
+        for(int i=0;i<4 && src.poll(audioPacket);i++) {
+            if(!mayRecord()) break;
+            if(LiveAudio.now()-audioPacket.pts>LiveAudio.MAX_AGE) continue;
+            audioPacket.write(peer.out); any=true;
+        }
+        return any;
+    }
 
     Encoder(VirtualDisplay display,Wire peer,ShareService host,VideoFlow flow) {
         this.display=display; this.flow=flow; this.peer=peer; this.host=host;
@@ -26,6 +74,7 @@ final class Encoder implements AutoCloseable {
         header.writeInt(codec.width); header.writeInt(codec.height);
         int features=control && g.full?Wire.CONTROL|Wire.LIVE_TOUCH|Wire.TIMING:0;
         if(peer.options) features|=Wire.METRICS;
+        if(peer.options && host.soundAllowed(peer)) features|=Wire.PLAYBACK;
         header.writeByte(features);
         if(peer.options) {
             header.writeInt(codec.fps); header.writeInt(codec.ceiling/1000);
@@ -61,21 +110,18 @@ final class Encoder implements AutoCloseable {
                     }
                     CastStats.Snapshot report=stats.sample(now);
                     if(report!=null && flow.reports) { report.write(peer.out); flush=true; }
+                    if(writeSound()) flush=true;
                     if(flush) peer.out.flush();
                 }
                 CastQueue.Packet packet=queue.take(100);
                 if(packet==null) continue;
                 if(!host.current(peer)) break;
                 long started=SystemClock.elapsedRealtime();
-                if(packet.header) ready=true;
-                else {
-                    peer.out.writeByte(Wire.VIDEO);
-                    peer.out.writeInt(flow.mark(started));
-                    peer.out.writeInt(packet.flags);
-                    peer.out.writeLong(packet.pts);
-                    peer.out.writeInt(packet.count);
-                }
-                peer.out.write(packet.data,0,packet.count); peer.out.flush();
+                if(packet.header) {
+                    ready=true;
+                    peer.out.write(packet.data,0,packet.count);
+                } else peer.writeVideo(flow.mark(started),packet.flags,packet.pts,packet.data,packet.count);
+                peer.out.flush();
                 if(!packet.header && !packet.config) stats.sent(SystemClock.elapsedRealtime()-started);
                 queue.recycle(packet);
             }
@@ -96,6 +142,7 @@ final class Encoder implements AutoCloseable {
                 generation=g.id;
                 configure(g,dpi,choice,session.control);
             }
+            startSound();
             codec.adjust(flow,SystemClock.elapsedRealtime());
             int index=codec.next(info);
             if(index<0) continue;
@@ -109,12 +156,19 @@ final class Encoder implements AutoCloseable {
                 if(!flow.transmit(now,config,key)) { stats.drop(1); continue; }
                 CastQueue.Packet p=queue.acquire(Wire.length(info.size));
                 p.config=config; p.flags=flags; p.pts=info.presentationTimeUs;
+                // Some vendors rebase codec PTS. Align both live tracks to the sender's monotonic clock.
+                if(!config) {
+                    long ready=LiveAudio.now();
+                    if(p.pts>ready+20000 || p.pts<ready-500000) p.pts=ready;
+                    p.pts=previousPts=Math.max(previousPts+1,p.pts);
+                }
                 codec.copy(index,p.data,p.count);
                 stats.drop(queue.offer(p,key,flow,now));
             } finally { codec.release(index); }
         }
     }
     @Override public void close() {
+        stopSound();
         queue.close();
         if(codec!=null) codec.close();
     }

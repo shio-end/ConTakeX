@@ -6,11 +6,17 @@ import android.view.View;
 
 /** Monoline controls drawn on a 24-unit grid. */
 final class Glyph extends View {
-    enum Kind { CONTROL, SHARE, SAVED, ARROW, SPEED, CLOCK, HELP, PHONE, HOME, BACK, RECENT, EYE, RIGHT }
+    enum Kind { CONTROL, SHARE, SAVED, ARROW, SPEED, CLOCK, HELP, PHONE, HOME, BACK, RECENT, EYE, RIGHT, SOUND }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final Kind kind;
     private final float size;
+    private boolean muted;
+    void muteIcon(boolean value) {
+        muted=value;
+        setContentDescription(value?"เปิดเสียง":"ปิดเสียง");
+        invalidate();
+    }
     Glyph(Context ctx,Kind kind,int color,int dp) {
         super(ctx);
         this.kind=kind; size=dp*getResources().getDisplayMetrics().density;
@@ -27,6 +33,15 @@ final class Glyph extends View {
         float k=size/24f;
         c.translate((getWidth()-size)/2,(getHeight()-size)/2); c.scale(k,k);
         switch (kind) {
+            case SOUND:
+                line(c,3,9,7,9,12,5,12,19,7,15,3,15,3,9);
+                if(muted) {
+                    line(c,16,10,21,15); line(c,16,15,21,10);
+                } else {
+                    c.drawArc(7,6,18,18,-45,90,false,p);
+                    c.drawArc(4,3,21,21,-45,90,false,p);
+                }
+                break;
             case CONTROL:
                 c.drawArc(2,2,17,17,64,310,false,p);
                 c.drawArc(6,6,13,13,85,269,false,p);

@@ -15,6 +15,8 @@ final class Wire implements Closeable {
     static final int CONTROL=1, LIVE_TOUCH=2, TIMING=4;
     static final int PROBE=15, FAST=3;
     static final int METRICS=8, SUBSCRIBE=18, STATS=19, TIMED_DOWN=20, TOUCH_ACK=21;
+    // PLAYBACK is a FORMAT capability. Send no new packet until the viewer opts in.
+    static final int PLAYBACK=16, LISTEN=22, SOUND=23, SOUND_END=24, LEAVE_SOUND=25;
     static final int DOWN=11, MOVE=12, UP=13;
     static final int OFFER=0x43545803, TRUST=14, RESUME=0x43545804;
     static final int SCREEN=16, CHOOSE=17, OPTIONS=0x100;
@@ -133,6 +135,12 @@ final class Wire implements Closeable {
     static int length(int n) throws IOException {
         if (n <= 0 || n > MAX_PACKET) throw new IOException();
         return n;
+    }
+
+    void writeVideo(int seq,int flags,long pts,byte[] data,int count) throws IOException {
+        out.writeByte(VIDEO);
+        out.writeInt(seq); out.writeInt(flags); out.writeLong(pts);
+        out.writeInt(length(count)); out.write(data,0,count);
     }
 
     static void timedDown(DataOutputStream out,long stamp,int id,float x,float y) throws IOException {
