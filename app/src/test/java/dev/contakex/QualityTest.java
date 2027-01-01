@@ -158,4 +158,25 @@ public class QualityTest {
             assertTrue(book.video().isHighSpeed());
         }
     }
+    @Test public void selectingLowerLoadIsIndependentOfViewerAndGameToggle() {
+        try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=ctl.get();
+            Devices book=new Devices(a);
+            book.saveVideo(StreamSpec.highSpeed());
+            StreamSpec.Source phone=new StreamSpec.Source(1080,2400,120);
+            Dialog d=VideoPanel.editShare(a,phone,StreamSpec.highSpeed(),book::saveShareVideo);
+            View root=d.getWindow().getDecorView();
+            ((View)find(root,"ลดภาระเครื่องแชร์").getParent()).performClick();
+            assertNotNull(find(root,"540 × 1200  ·  30 fps  ·  2.8 Mbps"));
+            find(root,"ใช้ค่านี้เมื่อแชร์").performClick();
+            assertTrue(new Lobby(null,new Devices(a)).shareVideo.isLightGame());
+            assertTrue(book.video().isHighSpeed());
+            d=VideoPanel.show(a,phone,book.shareVideo(),book::saveVideo,()->fail());
+            root=d.getWindow().getDecorView();
+            find(root,"โหมดเกม").performClick();
+            find(root,"เริ่มรับภาพ").performClick();
+            assertTrue(book.video().gaming);
+            assertTrue(book.video().isLightGame());
+        }
+    }
 }

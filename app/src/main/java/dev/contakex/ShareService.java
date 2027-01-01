@@ -39,6 +39,12 @@ public final class ShareService extends Service {
     private int captureW, captureH;
     private volatile long lastPong;
     private volatile long chooseUntil;
+    private volatile int thermalStatus;
+    int thermal() { return thermalStatus; }
+    private void readThermal() {
+        try { thermalStatus=getSystemService(PowerManager.class).getCurrentThermalStatus(); }
+        catch(RuntimeException unavailable) { thermalStatus=PowerManager.THERMAL_STATUS_NONE; }
+    }
     boolean selecting() { return chooseUntil!=0; }
     int refreshHz() {
         Display d=manager.getDisplay(Display.DEFAULT_DISPLAY);
@@ -136,6 +142,7 @@ public final class ShareService extends Service {
             }
             if(soundEnabled() && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=
                     android.content.pm.PackageManager.PERMISSION_GRANTED) disableSound();
+            readThermal();
             long now=SystemClock.elapsedRealtime(), deadline=chooseUntil;
             if (!waiting() && (deadline==0 ? now-lastPong>12000 : now>=deadline)) {
                 pointer.release();
@@ -175,6 +182,7 @@ public final class ShareService extends Service {
             display=projection.createVirtualDisplay("ConTakeX",screen.w,screen.h,dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,null,null,main);
             if (display==null) throw new IllegalStateException();
+            readThermal();
             if (session.standby) waitForPeer();
             else begin(session.peer,true);
             main.post(monitor);
@@ -293,7 +301,7 @@ public final class ShareService extends Service {
     }
 
     private void receive(Wire channel,VideoFlow flow,boolean initial,Encoder encoder) {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);
         int acked=0;
         Runnable pendingMove=null;
         int pendingX=-1,pendingY=-1;
@@ -303,6 +311,7 @@ public final class ShareService extends Service {
             long lastAction=-100, lastMove=-100;
             boolean firstAck=initial;
             boolean usingPad=false,usingSingle=false;
+            PadFrame previousFrame=null;
             int transitions=0;
             long window=0;
             while (current(channel)) {
@@ -332,7 +341,17 @@ public final class ShareService extends Service {
                 }
                 if (!session.control) throw new IOException();
                 if (type==Wire.PROBE) {
-                    flow.probe(in.readLong()); encoder.wakeWriter();
+                    long stamp=in.readLong();
+                    if(stamp==Wire.CHECK_RECOVERY && channel.options && flow.reports && screen.full)
+                        encoder.subscribeRecovery();
+                    else if(stamp>=0) { flow.probe(stamp); encoder.wakeWriter(); }
+                    continue;
+                }
+                if(type==Wire.RECOVERY && encoder.recoveryEnabled()) {
+                    int id=in.readInt(),action=in.readUnsignedByte();
+                    if(action<StreamRecovery.AUTOMATIC || action>StreamRecovery.RESTORE) throw new IOException();
+                    Geometry g=screen;
+                    if(g.full && g.id==id && current(channel)) encoder.feedback(action,SystemClock.elapsedRealtime());
                     continue;
                 }
                 if(type==Wire.PAD && channel.options && flow.reports) {
@@ -343,12 +362,14 @@ public final class ShareService extends Service {
                     long at=SystemClock.elapsedRealtime();
                     if(!bounds.full || frame.generation!=bounds.id) continue;
                     if(frame.moving()) {
-                        if(at-lastMove<4) continue;
+                        if(at-lastMove<(encoder.lightCapture()?14:4)) continue;
                         lastMove=at;
                     } else {
                         if(at-window>=1000) { transitions=0; window=at; }
                         if(++transitions>160) throw new IOException("excess pointer transitions");
                     }
+                    if(!frame.sameHold(previousFrame)) encoder.inputAt(at);
+                    previousFrame=frame;
                     Runnable action=()->{
                         if(!current(channel)) return;
                         boolean stale=SystemClock.elapsedRealtime()-at>200;
@@ -444,6 +465,8 @@ public final class ShareService extends Service {
         Encoder encoder=stream;
         String status=!soundEnabled()?"ปิดเสียงเครื่อง":waiting() || selecting() || encoder==null?
                 "ส่งเสียงเมื่อเชื่อมต่อ":encoder.soundStatus();
+        if(thermalStatus>=PowerManager.THERMAL_STATUS_MODERATE)
+            status+="\nAndroid แจ้งว่าเครื่องกำลังร้อน";
         return session.remote +
             (session.control ? "  •  ดูและควบคุม" : "  •  ดูอย่างเดียว")+"\n"+status+
             (encoder==null?"":"\nรอคิวส่งภาพนานสุด  "+encoder.queueDelayMs()+" ms");

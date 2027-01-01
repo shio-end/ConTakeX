@@ -15,7 +15,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
     private final AtomicInteger frames=new AtomicInteger();
     private final MediaCodec codec;
     private final AtomicInteger waiting=new AtomicInteger();
-    private long lastShown;
+    private volatile long lastShown;
     private final int target;
     private final FramePacer pacer;
     final CastStats.DecodeTimes times=new CastStats.DecodeTimes();
@@ -45,7 +45,7 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
         } catch (RuntimeException e) { close(); throw e; }
     }
 
-    int read(DataInputStream in) throws IOException,InterruptedException {
+    int read(DataInputStream in,boolean canRecover) throws IOException,InterruptedException {
         int flags=in.readInt();
         long pts=in.readLong();
         int n=Wire.length(in.readInt());
@@ -56,15 +56,25 @@ final class Decoder extends MediaCodec.Callback implements AutoCloseable {
         if(scratch.length<n) scratch=new byte[n];
         in.readFully(scratch,0,n);
         boolean video=(flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0;
+        // The entire packet must be consumed before reporting a stall. Keep reading
+        // subsequent control/audio packets until a fresh FORMAT replaces this codec.
+        if(failed && canRecover) return -n;
         if(video) times.received(pts,System.nanoTime());
-        Integer index=inputs.poll(4,TimeUnit.SECONDS);
-        if (failed || index==null) throw new IOException();
-        ByteBuffer b=codec.getInputBuffer(index);
-        if (n>b.remaining()) throw new IOException();
-        b.put(scratch,0,n);
-        if(video) { latestPts=pts; waiting.incrementAndGet(); }
-        codec.queueInputBuffer(index,0,n,pts,flags);
-        return video?n:0;
+        try {
+            int timeout=canRecover?(lastShown==0?450:100):1000;
+            Integer index=inputs.poll(timeout,TimeUnit.MILLISECONDS);
+            if(failed || index==null) throw new IllegalStateException("decoder unavailable");
+            ByteBuffer b=codec.getInputBuffer(index);
+            if(b==null || n>b.remaining()) throw new IllegalStateException("decoder buffer");
+            b.put(scratch,0,n);
+            if(video) { latestPts=pts; waiting.incrementAndGet(); }
+            codec.queueInputBuffer(index,0,n,pts,flags);
+            return video?n:0;
+        } catch(IllegalStateException e) {
+            failed=true;
+            if(canRecover) return -n;
+            throw new IOException("decoder unavailable",e);
+        }
     }
 
     private byte[] scratch=new byte[65536];

@@ -7,7 +7,7 @@ import java.util.Iterator;
 final class CastQueue {
     static final class Packet {
         byte[] data=new byte[0];
-        int count,flags;
+        int count,flags,level;
         long pts,queuedAt;
         boolean header,config;
         void reserve(int n) {

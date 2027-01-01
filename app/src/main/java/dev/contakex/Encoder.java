@@ -21,6 +21,19 @@ final class Encoder implements AutoCloseable {
     private long previousPts;
     private volatile int activeRate;
     private volatile int queueDelayMs;
+    private volatile StreamRecovery recovery;
+    private volatile boolean optedIn,lightCapture;
+    void subscribeRecovery() { optedIn=true; wakeWriter(); }
+    boolean recoveryEnabled() { return optedIn; }
+    boolean lightCapture() { return lightCapture; }
+    void inputAt(long now) {
+        StreamRecovery r=recovery;
+        if(r!=null) r.input(now);
+    }
+    void feedback(int action,long now) {
+        StreamRecovery r=recovery;
+        if(r!=null) r.feedback(action,host.thermal(),now);
+    }
 
     private boolean compact;
     void listen(boolean small) {
@@ -75,6 +88,8 @@ final class Encoder implements AutoCloseable {
         if(codec!=null) { codec.close(); codec=null; }
         codec=ScreenEncoder.open(display,g.w,g.h,dpi,host.refreshHz(),choice,!peer.options,false);
         activeRate=codec.rate;
+        lightCapture=codec.fps<=30 || !codec.hardware;
+        recovery.opened(SystemClock.elapsedRealtime(),codec.fps);
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         DataOutputStream header=new DataOutputStream(bytes);
         header.writeByte(Wire.FORMAT); header.writeInt(g.id);
@@ -89,6 +104,7 @@ final class Encoder implements AutoCloseable {
         }
         CastQueue.Packet format=queue.acquire(bytes.size());
         System.arraycopy(bytes.toByteArray(),0,format.data,0,bytes.size());
+        format.level=recovery.level();
         queue.format(format);
     }
 
@@ -97,9 +113,10 @@ final class Encoder implements AutoCloseable {
     void wakeWriter() { queue.wake(); }
     private void send() {
         long ping=-1000,bufferCheck=-1000;
-        int buffer=0,maxWait=0;
+        int buffer=0,maxWait=0,level=0;
+        boolean announce=true;
         boolean ready=false;
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
         try {
             while(queue.active() && host.current(peer)) {
                 long now=SystemClock.elapsedRealtime();
@@ -114,6 +131,11 @@ final class Encoder implements AutoCloseable {
                         bufferCheck=now;
                     }
                     boolean flush=false;
+                    if(announce && optedIn) {
+                        peer.out.writeByte(Wire.RECOVERY);
+                        peer.out.writeByte(level);
+                        announce=false; flush=true;
+                    }
                     long[] tap=flow.takeTap();
                     if(tap!=null) {
                         peer.out.writeByte(Wire.TOUCH_ACK); peer.out.writeLong(tap[0]);
@@ -131,6 +153,7 @@ final class Encoder implements AutoCloseable {
                     CastStats.Snapshot report=stats.sample(now);
                     if(report!=null) {
                         queueDelayMs=maxWait; maxWait=0;
+                        if(peer.options) recovery.sample(report,host.thermal(),now);
                         if(flow.reports) { report.write(peer.out); flush=true; }
                     }
                     if(writeSound()) flush=true;
@@ -141,7 +164,7 @@ final class Encoder implements AutoCloseable {
                 if(!host.current(peer)) break;
                 long started=SystemClock.elapsedRealtime();
                 if(packet.header) {
-                    ready=true;
+                    ready=true; announce=true; level=packet.level;
                     peer.out.write(packet.data,0,packet.count);
                 } else peer.writeVideo(flow.mark(started,packet.config?0:packet.count),packet.flags,packet.pts,packet.data,packet.count);
                 peer.out.flush();
@@ -159,16 +182,25 @@ final class Encoder implements AutoCloseable {
     }
 
     void stream(Lobby session,int dpi,StreamSpec choice) throws IOException {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
         int generation=0;
+        recovery=new StreamRecovery(choice,peer.options?host.thermal():0,SystemClock.elapsedRealtime());
         MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
         new Thread(this::send,"cast-writer").start();
         while(host.current(peer) && queue.active()) {
             ShareService.Geometry g=host.screen;
-            if(g.id!=generation) {
-                generation=g.id;
-                configure(g,dpi,choice,session.control);
+            // Rotation and captured-content callbacks can arrive separately. Avoid opening
+            // and immediately destroying a second encoder for the intermediate size.
+            if(generation!=0 && g.id!=generation && !g.full) {
+                SystemClock.sleep(60);
+                if(!host.current(peer)) break;
+                g=host.screen;
             }
+            int action=peer.options?recovery.poll(SystemClock.elapsedRealtime()):StreamRecovery.NONE;
+            if(g.id!=generation || action==StreamRecovery.REOPEN) {
+                generation=g.id;
+                configure(g,dpi,recovery.choice(),session.control);
+            } else if(action==StreamRecovery.KEYFRAME) codec.requestKey();
             startSound();
             codec.adjust(flow,SystemClock.elapsedRealtime());
             activeRate=codec.rate;
@@ -179,8 +211,11 @@ final class Encoder implements AutoCloseable {
                 int flags=info.flags & (MediaCodec.BUFFER_FLAG_CODEC_CONFIG|MediaCodec.BUFFER_FLAG_KEY_FRAME);
                 boolean config=(flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0;
                 boolean key=(flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;
-                if(!config) stats.encoded(codec.hardware,codec.rate);
                 long now=SystemClock.elapsedRealtime();
+                if(!config) {
+                    stats.encoded(codec.hardware,codec.rate);
+                    recovery.picture(now,LiveAudio.now()-info.presentationTimeUs);
+                }
                 if(!flow.transmit(now,config,key)) { stats.drop(1); continue; }
                 CastQueue.Packet p=queue.acquire(Wire.length(info.size));
                 p.config=config; p.flags=flags; p.pts=info.presentationTimeUs;

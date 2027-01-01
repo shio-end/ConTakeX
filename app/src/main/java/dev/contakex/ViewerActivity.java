@@ -86,7 +86,7 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                 "\nเครื่องแชร์รับและส่งคำสั่ง   "+elapsed(touchHandling)+
                 (touchRoundTrip>=0 && !acceptedTouch?"\nAndroid ปฏิเสธคำสั่งล่าสุด":"")+
                 "\nเวลานี้ยังไม่รวมภาพตอบกลับ";
-        readings.setText(streamLabel+"\n"+(multi?"ควบคุมได้ 4 จุดสัมผัส":control?"ควบคุมได้ 1 จุด":"ดูอย่างเดียว")+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
+        readings.setText(streamLabel+"\n"+(recoveryLevel>0?"ลดภาระเครื่องแชร์อยู่\n":"")+(multi?"ควบคุมได้ 4 จุดสัมผัส":control?"ควบคุมได้ 1 จุด":"ดูอย่างเดียว")+"\n"+soundDescription()+"\n\n"+source+"\n\nเครื่องดูรับ  "+received+
                 "   •   ส่งขึ้นจอ  "+shown+" fps\n"+
                 "รับวิดีโอจริง  "+StreamSpec.mbps(receivedKbps)+" Mbps\n"+
                 "รับครบจนส่งขึ้นจอนานสุด  "+decodeMs+" ms"+tap+"\n\n"+
@@ -103,6 +103,25 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
         statsDialog.show();
     }
     private boolean timing;
+    private volatile boolean recoverySupported;
+    private volatile int recoveryLevel;
+    private volatile long lastRecovery=-10000;
+    private void requestRecovery(int id,int action) {
+        if(!recoverySupported || closed || id<1) return;
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastRecovery<1800) {
+            if(action!=StreamRecovery.AUTOMATIC) toast("กำลังปรับภาพ รอสักครู่");
+            return;
+        }
+        lastRecovery=now;
+        send(out->{
+            out.writeByte(Wire.RECOVERY);
+            out.writeInt(id);
+            out.writeByte(action);
+        });
+        if(action==StreamRecovery.RESCUE) toast("กำลังเริ่มภาพใหม่และลดภาระเครื่องแชร์");
+        if(action==StreamRecovery.RESTORE) toast("กำลังคืนค่าภาพตามที่เครื่องแชร์อนุญาต");
+    }
     private android.app.Dialog picker;
     private volatile boolean selected,hostSelected;
     private void selectStream(StreamSpec.Source source) {
@@ -209,6 +228,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
     private void openMenu() {
         if(closed || !immersive) return;
         releaseFinger();
+        floating.recovery(control && recoverySupported?
+                ()->requestRecovery(generation,StreamRecovery.RESCUE):null,
+                recoveryLevel>0?()->requestRecovery(generation,StreamRecovery.RESTORE):null);
         floating.show(control,canVolume,volume.getVisibility()==View.VISIBLE,muted,
                 this::toggleSound,this::showReadings,()->fullScreen(false),()->end(null));
     }
@@ -462,7 +484,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
             new Thread(this::writeInput,"input").start();
             boolean sawOffer=false,subscribed=false,listening=false,soundStarted=false,soundDone=false;
             LiveAudio.Block pcm=new LiveAudio.Block();
-            int count=0;
+            int count=0,streamId=0;
+            boolean offeredRecovery=false,interactive=false;
+            StreamRecovery.Viewer watch=new StreamRecovery.Viewer();
             long videoBytes=0;
             boolean firstPicture=!remote;
             Approval enrollment=null;
@@ -511,11 +535,17 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     issue="เปิดวิดีโอไม่ได้ ลองลดคุณภาพแล้วจับคู่ใหม่";
                     decoder=new Decoder(surface,w,h,targetFps,sync);
                     count=0; videoBytes=0; check=SystemClock.elapsedRealtime();
+                    streamId=id; interactive=canControl && timing;
+                    watch.reset();
                     boolean accelerated=decoder.hardware;
                     boolean hasStats=(features & Wire.METRICS)!=0;
                     if(hasStats && !subscribed) {
                         subscribed=true;
                         send(out->out.writeByte(Wire.SUBSCRIBE));
+                    }
+                    if(hasStats && interactive && !offeredRecovery) {
+                        offeredRecovery=true;
+                        send(out->{out.writeByte(Wire.PROBE); out.writeLong(Wire.CHECK_RECOVERY);});
                     }
                     if(hasStats && (features & Wire.PLAYBACK)!=0 && !listening && !soundDone) {
                         listening=true;
@@ -530,6 +560,16 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     }
                     issue="สิ้นสุดการแชร์หรือการเชื่อมต่อขาดหาย";
                     main.post(()->showStream(id,w,h,features,targetFps,kbps,canControl,accelerated));
+                } else if(type==Wire.RECOVERY && offeredRecovery && decoder!=null) {
+                    int level=peer.in.readUnsignedByte();
+                    if(level>StreamRecovery.MINIMUM) throw new IOException("invalid video level");
+                    int previous=recoveryLevel;
+                    recoverySupported=true; recoveryLevel=level;
+                    if(previous!=level) main.post(()->{
+                        if(closed) return;
+                        refreshReadings();
+                        toast(level==0?"ใช้ค่าภาพเดิมแล้ว":"ลดภาระเครื่องแชร์  ·  "+width+" × "+height+"  ·  "+target+" fps");
+                    });
                 } else if(type==Wire.SOUND && listening && decoder!=null) {
                     pcm.read(peer.in,compact);
                     if(closed) break;
@@ -575,8 +615,9 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                     if (delta>=0 && delta<=12000) roundTrip=delta;
                 } else if (type==Wire.VIDEO && decoder!=null) {
                     int seq=peer.in.readInt();
-                    int payload=decoder.read(peer.in);
-                    if(payload>0) { count++; videoBytes+=payload; }
+                    int payload=decoder.read(peer.in,interactive && recoverySupported);
+                    if(payload<0) requestRecovery(streamId,StreamRecovery.AUTOMATIC);
+                    if(payload!=0) { count++; videoBytes+=Math.abs(payload); }
                     if (firstPicture && seq>=2) {
                         if (rememberedCode && !devices.has(slot)) { issue="รหัสหมดอายุ กรุณาจับคู่ใหม่"; return; }
                         firstPicture=false;
@@ -595,21 +636,24 @@ public final class ViewerActivity extends Ui implements SurfaceHolder.Callback {
                         });
                     }
                     writer.ack(seq);
-                    long now=SystemClock.elapsedRealtime();
-                    if (now-check>=1000) {
-                        int fps=CastStats.fps(decoder.rendered(),now-check);
-                        int incoming=CastStats.fps(count,now-check); count=0;
-                        int kbps=CastStats.videoKbps(videoBytes,now-check); videoBytes=0;
-                        int decode=decoder.times.takeMax();
-                        check=now;
-                        String suffix=roundTrip<0?"":"  ·  "+roundTrip+" ms";
-                        main.post(()->{
-                            shown=fps; received=incoming; receivedKbps=kbps; decodeMs=decode;
-                            info.setText(String.format(Locale.US,"%d×%d  ·  %d fps",width,height,fps)+suffix+"  ›");
-                            refreshReadings();
-                        });
-                    }
                 } else throw new IOException();
+                // Sample even while only heartbeats or audio are arriving.
+                long now=SystemClock.elapsedRealtime();
+                if(decoder!=null && now-check>=1000) {
+                    int fps=CastStats.fps(decoder.rendered(),now-check);
+                    int incoming=CastStats.fps(count,now-check); count=0;
+                    int kbps=CastStats.videoKbps(videoBytes,now-check); videoBytes=0;
+                    int decode=decoder.times.takeMax();
+                    if(interactive && recoverySupported && watch.slow(incoming,fps))
+                        requestRecovery(streamId,StreamRecovery.AUTOMATIC);
+                    check=now;
+                    String suffix=roundTrip<0?"":"  ·  "+roundTrip+" ms";
+                    main.post(()->{
+                        shown=fps; received=incoming; receivedKbps=kbps; decodeMs=decode;
+                        info.setText(String.format(Locale.US,"%d×%d  ·  %d fps",width,height,fps)+suffix+"  ›");
+                        refreshReadings();
+                    });
+                }
             }
         } catch (Exception e) {
             if (!closed) android.util.Log.i("ConTakeX","Session ended: "+e.getClass().getSimpleName());

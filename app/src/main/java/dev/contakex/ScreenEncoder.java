@@ -34,16 +34,19 @@ final class ScreenEncoder implements AutoCloseable {
         } catch (RuntimeException ignored) { hardware.clear(); }
         // Prefer a supported hardware size over falling back to a CPU encoder at full resolution.
         for (int pass=hardware.isEmpty()?1:0;pass<2;pass++) {
+            // Avoid starting a full-resolution CPU encoder alongside a running game.
+            StreamSpec selected=pass==1 && !localTest && !legacy?
+                    StreamRecovery.limit(choice,StreamRecovery.LIGHT):choice;
             Set<String> tried=new HashSet<>();
             for (int[] attempt:attempts) {
-                int fps=Math.min(target,attempt[2]);
+                int fps=Math.min(selected.fps,Math.min(target,attempt[2]));
                 int[] size=legacy ? Wire.size(w,h,attempt[0]>=1440?choice.legacy():attempt[0]>=1080?
-                        Math.max(1,choice.legacy()):2) : choice.size(w,h,attempt[0],attempt[1]);
+                        Math.max(1,choice.legacy()):2) : selected.size(w,h,attempt[0],attempt[1]);
                 if (!tried.add(size[0]+"x"+size[1]+"@"+fps)) continue;
                 int candidates=pass==0?hardware.size():1;
                 for(int i=0;i<candidates;i++) {
                     MediaCodecInfo c=pass==0?hardware.get(i):null;
-                    int limit=choice.kbps*1000;
+                    int limit=selected.kbps*1000;
                     if(c!=null) try {
                         MediaCodecInfo.VideoCapabilities caps=c.getCapabilitiesForType(MIME).getVideoCapabilities();
                         if(!caps.areSizeAndRateSupported(size[0],size[1],fps)) continue;
@@ -52,7 +55,7 @@ final class ScreenEncoder implements AutoCloseable {
                     } catch (RuntimeException e) { continue; }
                     for(int n=0;n<2;n++) {
                         try {
-                            return new ScreenEncoder(display,size,dpi,fps,hz,choice,c,n==0,limit,localTest);
+                            return new ScreenEncoder(display,size,dpi,fps,hz,selected,c,n==0,limit,localTest);
                         } catch(IOException|RuntimeException unavailable) { /* Retry without vendor hints. */ }
                     }
                 }
@@ -77,10 +80,10 @@ final class ScreenEncoder implements AutoCloseable {
         if(fps<refresh) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,(float)fps);
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,spec.mode==Wire.FAST || spec.isHighSpeed()?100000L:300000L);
         if (hints) {
-            f.setInteger(MediaFormat.KEY_PRIORITY,0);
+            f.setInteger(MediaFormat.KEY_PRIORITY,(fps<=30 && Math.min(width,height)<=540) || selected==null?1:0);
             f.setInteger(MediaFormat.KEY_LATENCY,0);
             f.setInteger(MediaFormat.KEY_OPERATING_RATE,fps);
-            if (spec.mode==Wire.FAST) f.setInteger(MediaFormat.KEY_BITRATE_MODE,
+            if (spec.mode==Wire.FAST || spec.isLightGame()) f.setInteger(MediaFormat.KEY_BITRATE_MODE,
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
         }
         codec=selected==null?MediaCodec.createEncoderByType(MIME):MediaCodec.createByCodecName(selected.getName());
@@ -99,20 +102,23 @@ final class ScreenEncoder implements AutoCloseable {
             throw failed;
         }
     }
-    int next(MediaCodec.BufferInfo info) { return codec.dequeueOutputBuffer(info,7500); }
+    int next(MediaCodec.BufferInfo info) {
+        return codec.dequeueOutputBuffer(info,fps<=30?20000:12000);
+    }
     void copy(int index,byte[] data,int size) throws IOException {
         java.nio.ByteBuffer b=codec.getOutputBuffer(index);
         if (b==null || size>b.remaining()) throw new IOException("invalid encoder output");
         b.get(data,0,size);
     }
     void release(int index) { codec.releaseOutputBuffer(index,false); }
+    void requestKey() {
+        Bundle b=new Bundle(); b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);
+        try { codec.setParameters(b); } catch(IllegalArgumentException ignored) {}
+    }
     void adjust(VideoFlow flow,long now) {
         boolean key=flow.needKey(now);
         int next=flow.bitrate(now,rate,ceiling);
-        if (key) {
-            Bundle b=new Bundle(); b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);
-            try { codec.setParameters(b); } catch(IllegalArgumentException ignored) {}
-        }
+        if (key) requestKey();
         if (next!=rate) {
             Bundle b=new Bundle(); b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,next);
             try { codec.setParameters(b); rate=next; } catch(IllegalArgumentException ignored) {}

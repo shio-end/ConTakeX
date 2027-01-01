@@ -56,7 +56,7 @@ final class PlaybackSource implements AutoCloseable {
                 if(n<0) throw new IllegalStateException("audio read failed");
                 if(n==0) {
                     if(LiveAudio.now()-progress>2000000) throw new IllegalStateException("no playback input");
-                    Thread.sleep(3); continue;
+                    Thread.sleep(6); continue;
                 }
                 filled+=n;
                 if(filled<LiveAudio.BYTES) continue;

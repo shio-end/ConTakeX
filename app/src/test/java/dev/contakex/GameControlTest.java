@@ -175,4 +175,27 @@ public class GameControlTest {
     @Test public void portraitEntersFocusAndReleasesHeldPadWhenMenuOpens() { viewer(1080,2400); }
     @Test @Config(qualifiers="th-rTH-w800dp-h360dp-land-xhdpi")
     public void landscapeEntersFocusAndReleasesHeldPadWhenMenuOpens() { viewer(1600,720); }
+    @Test public void onlyNegotiatedControlSessionsShowRecovery() {
+        try(ActivityController<MainActivity> ctl=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a=ctl.get();
+            FrameLayout root=new FrameLayout(a);
+            int[] actions={0,0};
+            Runnable noop=()->{};
+            FloatingControls controls=new FloatingControls(a,root,noop,c->fail());
+            controls.visible(true);
+            controls.show(true,false,false,false,noop,noop,noop,noop);
+            assertNull(find(root,"แก้ภาพค้าง"));
+            controls.dismiss();
+            controls.recovery(()->actions[0]++,()->actions[1]++);
+            controls.show(false,false,false,false,noop,noop,noop,noop);
+            assertNull(find(root,"แก้ภาพค้าง"));
+            controls.dismiss();
+            for(String label:new String[]{"แก้ภาพค้าง","คืนค่าภาพเดิม"}) {
+                controls.show(true,false,false,false,noop,noop,noop,noop);
+                find(root,label).performClick();
+                assertFalse(controls.dismiss());
+            }
+            assertArrayEquals(new int[]{1,1},actions);
+        }
+    }
 }

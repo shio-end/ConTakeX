@@ -24,6 +24,9 @@ final class Wire implements Closeable {
     static final int OFFER=0x43545803, TRUST=14, RESUME=0x43545804;
     static final int SCREEN=16, CHOOSE=17, OPTIONS=0x100;
     static final int HOST_SCREEN=30, HOST_READY=31;
+    // Negative probes cannot be clock readings. Older control hosts silently ignore them.
+    static final long CHECK_RECOVERY=-11L;
+    static final int RECOVERY=32;
     static final int CHOICE_TIMEOUT=120000;
     boolean options;
     byte[] offered;

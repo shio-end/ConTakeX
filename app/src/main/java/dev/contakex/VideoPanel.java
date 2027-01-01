@@ -15,8 +15,8 @@ final class VideoPanel {
     private final LinearLayout[] tiles=new LinearLayout[6];
     private final TextView[] titles=new TextView[6], details=new TextView[6];
     private final TextView preview,submit,summary;
-    private final LinearLayout speed;
-    private final TextView speedTitle,speedDetail;
+    private final LinearLayout speed,light;
+    private final TextView speedTitle,speedDetail,lightTitle,lightDetail;
     private final EditText width,frames,rate;
     private final LinearLayout widthRow;
     private int mode;
@@ -78,13 +78,21 @@ final class VideoPanel {
             a.add(game,a.text("ลดการใช้เน็ตของเสียงและเลือกความละเอียดได้",13,SOFT,false),0);
             toggle.setOnCheckedChangeListener((v,on)->{
                 gaming=on;
-                if(on && !speedSelected()) bind(StreamSpec.preset(Wire.FAST)); else update();
+                if(on && !hasPresetOverride()) bind(StreamSpec.preset(Wire.FAST)); else update();
             });
         }
-        speed=a.add(root,a.column(),12);
-        speed.setPadding(a.dp(14),a.dp(10),a.dp(14),a.dp(10));
-        speedTitle=a.add(speed,a.text("เน็ตความเร็วสูง",16,TEXT,true),0);
-        speedDetail=a.add(speed,a.text("ตามจอจริง  ·  สูงสุด 120 fps และ 60 Mbps",13,SOFT,false),1);
+        LinearLayout presets=a.add(root,a.row(),12);
+        presets.setBaselineAligned(false);
+        light=a.column(); a.flex(presets,light);
+        light.setPadding(a.dp(12),a.dp(10),a.dp(8),a.dp(10));
+        lightTitle=a.add(light,a.text("ลดภาระเครื่องแชร์",15,TEXT,true),0);
+        lightDetail=a.add(light,a.text("540p  ·  30 fps",13,SOFT,false),2);
+        a.action(light,()->bind(StreamSpec.lightGame()));
+        a.gap(presets,8);
+        speed=a.column(); a.flex(presets,speed);
+        speed.setPadding(a.dp(12),a.dp(10),a.dp(8),a.dp(10));
+        speedTitle=a.add(speed,a.text("เน็ตความเร็วสูง",15,TEXT,true),0);
+        speedDetail=a.add(speed,a.text("สูงสุด 120 fps",13,SOFT,false),2);
         a.action(speed,()->bind(StreamSpec.highSpeed()));
         for (int i=0;i<ORDER.length;i+=2) {
             LinearLayout row=a.add(root,a.row(),8);
@@ -159,14 +167,18 @@ final class VideoPanel {
         rate.setText(StreamSpec.mbps(s.kbps));
         binding=false; update();
     }
-    private boolean speedSelected() { return speed.isSelected(); }
-    private void selection(boolean fast) {
+    private boolean hasPresetOverride() { return speed.isSelected() || light.isSelected(); }
+    private void selection(boolean fast,boolean low) {
+        light.setSelected(low);
+        a.surface(light,low?BLUE:ICE,low?0:LINE,14);
+        lightTitle.setTextColor(low?WHITE:ACCENT);
+        lightDetail.setTextColor(low?0xffe2f3ff:SOFT);
         speed.setSelected(fast);
         a.surface(speed,fast?BLUE:ICE,fast?0:LINE,14);
         speedTitle.setTextColor(fast?WHITE:ACCENT);
         speedDetail.setTextColor(fast?0xffe2f3ff:SOFT);
         for(int i:ORDER) {
-            boolean on=i==mode && !fast;
+            boolean on=i==mode && !fast && !low;
             tiles[i].setSelected(on);
             a.surface(tiles[i],on?BLUE:BG,on?0:LINE,14);
             titles[i].setTextColor(on?WHITE:TEXT);
@@ -183,7 +195,7 @@ final class VideoPanel {
     }
     private void update() {
         StreamSpec s=read();
-        selection(s!=null && s.isHighSpeed());
+        selection(s!=null && s.isHighSpeed(),s!=null && s.isLightGame());
         submit.setEnabled(s!=null); submit.setAlpha(s==null?.45f:1f);
         preview.setTextColor(s==null?RED:TEXT);
         if (s==null) {
@@ -193,7 +205,8 @@ final class VideoPanel {
         }
         String size=s.edge==0?"ตามจอจริง":s.edge+"p";
         preview.setText(screen!=null?s.description(screen):size+"  ·  "+s.fps+" fps  ·  "+StreamSpec.mbps(s.kbps)+" Mbps");
-        summary.setText(s.isHighSpeed()?(use==Use.TEST?"ทดสอบความเร็วสูงสุดของตัวเข้ารหัสในเครื่อง":
+        summary.setText(s.isLightGame()?"แนะนำเมื่อเกมกระตุกบนเครื่องแชร์ ลดจำนวนพิกเซลและเฟรมที่ต้องเข้ารหัส":
+                s.isHighSpeed()?(use==Use.TEST?"ทดสอบความเร็วสูงสุดของตัวเข้ารหัสในเครื่อง":
                 "ปรับบิตเรตตามเครือข่าย วิดีโออาจใช้เน็ตถึง 27 GB ต่อชั่วโมง ค่าจริงขึ้นกับจอและตัวเข้ารหัส"):
                 use==Use.SHARE?"ใช้กับการแชร์ครั้งถัดไปด้วย อัปเดตทั้งสองเครื่องเป็น 0.9.0 ขึ้นไปเพื่อให้เครื่องดูรับค่านี้อัตโนมัติ":
                 use==Use.TEST?"ทดสอบในเครื่องเท่านั้น ค่านี้ไม่เปลี่ยนโหมดการรับภาพ":screen==null?"คำนวณด้านยาวอัตโนมัติ ปรับอีกครั้งได้ก่อนรับภาพ":

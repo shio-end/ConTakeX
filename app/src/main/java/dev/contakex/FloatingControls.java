@@ -13,6 +13,10 @@ final class FloatingControls {
     private final IntConsumer command;
     private final Runnable open;
     private FrameLayout shade;
+    private Runnable rescue,restore;
+    void recovery(Runnable rescue,Runnable restore) {
+        this.rescue=rescue; this.restore=restore;
+    }
     private float fx=1,fy=.28f,downX,downY,startX,startY;
     private boolean dragging;
 
@@ -119,6 +123,12 @@ final class FloatingControls {
                 a.gap(sound,7);
                 volume(sound,"+","เพิ่มเสียงเครื่องแชร์",Wire.LOUDER);
             }
+        }
+        if(control && rescue!=null) {
+            TextView fix=a.add(panel,a.button("แก้ภาพค้าง",0,done(rescue)),8);
+            fix.setTextColor(ACCENT);
+            fix.setMinHeight(d(46));
+            if(restore!=null) a.add(panel,a.link("คืนค่าภาพเดิม",ACCENT,done(restore)),1);
         }
         if(audio) a.add(panel,a.link(muted?"เปิดเสียงเครื่องดู":"ปิดเสียงเครื่องดู",ACCENT,done(mute)),2);
         LinearLayout options=a.add(panel,a.row(),2);

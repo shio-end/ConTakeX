@@ -19,6 +19,13 @@ final class PadFrame {
     }
     int x(int slot,int width) { return Math.round((positions[slot]>>>16)*(width-1)/65535f); }
     int y(int slot,int height) { return Math.round((positions[slot]&65535)*(height-1)/65535f); }
+    boolean sameHold(PadFrame previous) {
+        if(previous==null || previous.generation!=generation || !moving() || previous.after!=after)
+            return false;
+        for(int i=0;i<LIMIT;i++)
+            if((after & (1<<i))!=0 && positions[i]!=previous.positions[i]) return false;
+        return true;
+    }
     boolean moving() { return before==after; }
     boolean pressed() { return (after & ~before)!=0; }
     void write(DataOutput out) throws IOException {

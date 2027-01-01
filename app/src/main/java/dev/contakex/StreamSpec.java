@@ -41,9 +41,11 @@ final class StreamSpec {
         return new StreamSpec(mode,Wire.SHORT_EDGE[mode],Wire.FPS[mode],Wire.RATE[mode]/1000);
     }
     // Keep the existing NATIVE wire representation so older peers can read the preset.
+    static StreamSpec lightGame() { return new StreamSpec(CUSTOM,540,30,2800); }
+    boolean isLightGame() { return mode==CUSTOM && edge==540 && fps==30 && kbps==2800; }
     static StreamSpec highSpeed() { return new StreamSpec(NATIVE,0,MAX_FPS,MAX_KBPS); }
     boolean isHighSpeed() { return mode==NATIVE && fps==MAX_FPS && kbps==MAX_KBPS; }
-    String label() { return isHighSpeed()?"เน็ตความเร็วสูง":mode==NATIVE?"ตามจอจริง":mode==CUSTOM?"กำหนดเอง":Wire.PROFILES[mode]; }
+    String label() { return isLightGame()?"ลดภาระเครื่องแชร์":isHighSpeed()?"เน็ตความเร็วสูง":mode==NATIVE?"ตามจอจริง":mode==CUSTOM?"กำหนดเอง":Wire.PROFILES[mode]; }
     int legacy() { return mode<Wire.PROFILES.length?mode:1; }
     static String mbps(int kbps) {
         return java.math.BigDecimal.valueOf(kbps,3).stripTrailingZeros().toPlainString();
